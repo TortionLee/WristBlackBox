@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">리스트 블랙박스</string>
+    <string name="tab_timeline">타임라인</string>
+    <string name="tab_clips">가져온 클립</string>
+    <string name="tab_settings">설정</string>
+    <string name="sync_refresh">워치 새로고침</string>
+    <string name="export_selected">선택 구간만 가져오기</string>
+    <string name="pro_title">리스트 블랙박스 Pro</string>
+    <string name="pro_subtitle">일회성 구매 · 구독 없음 · 100% 로컬 보관</string>
+    <string name="pro_cta">Pro 잠금 해제 (₩9,900)</string>
+    <string name="pro_restore">구매 복원</string>
+</resources>

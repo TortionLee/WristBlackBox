@@ -1,0 +1,4 @@
+-keepattributes *Annotation*, Signature
+-keepclassmembers class app.wristblackbox.core.model.** { *; }
+-keep class kotlinx.serialization.** { *; }
+-dontwarn kotlinx.serialization.**

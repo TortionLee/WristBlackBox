@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Wrist BlackBox</string>
+    <string name="channel_recording_name">Standalone Recording</string>
+    <string name="channel_recording_desc">Shows active recording status with an instant Stop button.</string>
+    <string name="notif_recording_title">Recording on watch</string>
+    <string name="notif_recording_text">Stored locally inside ring buffer. Tap Stop anytime.</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_start">Start</string>
+    <string name="action_bookmark">Bookmark</string>
+    <string name="status_idle">Ready</string>
+    <string name="status_recording">Recording</string>
+    <string name="consent_title">Local Recording Notice</string>
+    <string name="consent_body">Audio stays on this watch in a circular buffer until you export a selected range. Follow local recording consent laws.</string>
+    <string name="consent_accept">Agree &amp; Start</string>
+    <string name="perm_rationale">Microphone and notification permissions are required for transparent standalone recording.</string>
+    <string name="perm_grant">Grant</string>
+</resources>

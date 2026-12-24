@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0F1115"/>
+  <!-- Outer ring-buffer arc representing circular local retention -->
+  <circle cx="256" cy="256" r="168" fill="none" stroke="#262C38" stroke-width="26"/>
+  <path d="M 256 88 A 168 168 0 1 1 114 346" fill="none" stroke="#F59E0B" stroke-width="26" stroke-linecap="round"/>
+  <!-- Record pointer dot -->
+  <circle cx="256" cy="88" r="18" fill="#EF4444"/>
+  <!-- Centered crisp waveform bars -->
+  <rect x="176" y="232" width="22" height="48" rx="11" fill="#F3F4F6"/>
+  <rect x="212" y="192" width="22" height="128" rx="11" fill="#F3F4F6"/>
+  <rect x="248" y="158" width="22" height="196" rx="11" fill="#F59E0B"/>
+  <rect x="284" y="198" width="22" height="116" rx="11" fill="#F3F4F6"/>
+  <rect x="320" y="232" width="22" height="48" rx="11" fill="#F3F4F6"/>
+</svg>

@@ -1,0 +1,112 @@
+name: Android Cloud CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build, Test & Package (Wear OS + Mobile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses & install SDK 35
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Run static integrity check
+        run: python3 scripts/verify_project_integrity.py
+
+      - name: Run core unit tests
+        run: gradle :core:test --no-daemon --stacktrace
+
+      - name: Build Wear OS debug APK
+        run: gradle :wear:assembleDebug --no-daemon --stacktrace
+
+      - name: Build Mobile debug APK
+        run: gradle :mobile:assembleDebug --no-daemon --stacktrace
+
+      - name: Check if release signing secrets exist
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.WBB_KEYSTORE_BASE64 }}
+          KEYSTORE_PW: ${{ secrets.WBB_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.WBB_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.WBB_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PW" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PW" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "$KEYSTORE_B64" | base64 --decode > "${RUNNER_TEMP}/upload-keystore.jks"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets not configured; skipping signed AAB build."
+          fi
+
+      - name: Build signed Wear OS & Mobile release AABs
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          WBB_KEYSTORE_PATH: ${{ runner.temp }}/upload-keystore.jks
+          WBB_KEYSTORE_PASSWORD: ${{ secrets.WBB_KEYSTORE_PASSWORD }}
+          WBB_KEY_ALIAS: ${{ secrets.WBB_KEY_ALIAS }}
+          WBB_KEY_PASSWORD: ${{ secrets.WBB_KEY_PASSWORD }}
+        run: |
+          gradle :wear:bundleRelease :mobile:bundleRelease --no-daemon --stacktrace
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/upload-keystore.jks"
+
+      - name: Upload debug APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apks
+          path: |
+            wear/build/outputs/apk/debug/*.apk
+            mobile/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload core test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-test-reports
+          path: core/build/reports/tests/test/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload signed release AABs
+        if: steps.signing.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-aabs
+          path: |
+            wear/build/outputs/bundle/release/*.aab
+            mobile/build/outputs/bundle/release/*.aab
+          if-no-files-found: warn
+          retention-days: 30

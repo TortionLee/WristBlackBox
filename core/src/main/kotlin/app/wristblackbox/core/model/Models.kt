@@ -1,0 +1,154 @@
+package app.wristblackbox.core.model
+
+import kotlinx.serialization.Serializable
+
+/**
+ * Encoding presets for standalone watch recording.
+ * Default matches the master plan hypothesis: Mono AAC-LC 64 kbps (~691 MB / 24h).
+ */
+@Serializable
+enum class AudioQualityPreset(
+    val bitrateBps: Int,
+    val sampleRateHz: Int,
+    val labelKo: String,
+    val labelEn: String
+) {
+    LOW_32K(bitrateBps = 32_000, sampleRateHz = 16_000, labelKo = "절약 (32kbps)", labelEn = "Saver (32kbps)"),
+    STANDARD_64K(bitrateBps = 64_000, sampleRateHz = 24_000, labelKo = "표준 (64kbps)", labelEn = "Standard (64kbps)"),
+    HIGH_96K(bitrateBps = 96_000, sampleRateHz = 44_100, labelKo = "고음질 (96kbps)", labelEn = "High (96kbps)");
+
+    val bytesPerHour: Long
+        get() = (bitrateBps.toLong() / 8L) * 3600L
+
+    val estimatedMbPer24h: Double
+        get() = (bytesPerHour * 24.0) / (1024.0 * 1024.0)
+}
+
+@Serializable
+enum class RetentionDays(val days: Int, val requiresPro: Boolean) {
+    ONE_DAY(days = 1, requiresPro = false),
+    THREE_DAYS(days = 3, requiresPro = true),
+    SEVEN_DAYS(days = 7, requiresPro = true);
+
+    val retentionMillis: Long
+        get() = days.toLong() * 24L * 60L * 60L * 1000L
+}
+
+@Serializable
+enum class GapReason {
+    PHONE_CALL_INTERRUPTION,
+    PERMISSION_REVOKED,
+    BATTERY_GUARD_STOPPED,
+    STORAGE_LIMIT_EMERGENCY_STOP,
+    AUDIO_FOCUS_LOST,
+    SERVICE_RESTARTED,
+    USER_PAUSED
+}
+
+@Serializable
+data class RecordingGap(
+    val id: String,
+    val startEpochMs: Long,
+    val endEpochMs: Long,
+    val reason: GapReason,
+    val note: String = ""
+) {
+    val durationMs: Long get() = (endEpochMs - startEpochMs).coerceAtLeast(0L)
+}
+
+@Serializable
+data class Bookmark(
+    val id: String,
+    val timestampEpochMs: Long,
+    val label: String = "Bookmark",
+    val segmentId: String? = null
+)
+
+/**
+ * Metadata-only record synced to the phone companion app.
+ * Raw audio bytes NEVER leave the watch automatically.
+ */
+@Serializable
+data class AudioSegment(
+    val id: String,
+    val fileName: String,
+    val startEpochMs: Long,
+    val endEpochMs: Long,
+    val sizeBytes: Long,
+    val sha256Hex: String,
+    val bitrateBps: Int,
+    val sampleRateHz: Int,
+    val pinned: Boolean = false,
+    val exportedCount: Int = 0
+) {
+    val durationMs: Long get() = (endEpochMs - startEpochMs).coerceAtLeast(0L)
+}
+
+@Serializable
+data class WatchIndexSnapshot(
+    val schemaVersion: Int = 1,
+    val updatedAtEpochMs: Long,
+    val isRecording: Boolean,
+    val batteryPercent: Int,
+    val freeStorageBytes: Long,
+    val usedByAppBytes: Long,
+    val retentionDays: Int,
+    val batteryGuardPercent: Int,
+    val qualityPreset: AudioQualityPreset,
+    val segments: List<AudioSegment>,
+    val gaps: List<RecordingGap>,
+    val bookmarks: List<Bookmark>
+)
+
+@Serializable
+data class ExportRequest(
+    val requestId: String,
+    val startEpochMs: Long,
+    val endEpochMs: Long,
+    val deleteSourceAfterVerifiedAck: Boolean = false
+) {
+    val requestedDurationMs: Long get() = (endEpochMs - startEpochMs).coerceAtLeast(0L)
+}
+
+@Serializable
+data class TransferManifest(
+    val requestId: String,
+    val startEpochMs: Long,
+    val endEpochMs: Long,
+    val actualStartEpochMs: Long,
+    val actualEndEpochMs: Long,
+    val sizeBytes: Long,
+    val sha256Hex: String,
+    val sourceSegmentIds: List<String>,
+    val mimeType: String = "audio/mp4"
+)
+
+@Serializable
+data class TransferAck(
+    val requestId: String,
+    val status: TransferAckStatus,
+    val receivedSha256Hex: String,
+    val receivedBytes: Long,
+    val errorMessage: String? = null
+)
+
+@Serializable
+enum class TransferAckStatus {
+    VERIFIED_OK,
+    CHECKSUM_MISMATCH,
+    SIZE_MISMATCH,
+    IO_ERROR,
+    CANCELLED
+}
+
+@Serializable
+data class EntitlementState(
+    val isProUnlocked: Boolean,
+    val productId: String = PRO_PRODUCT_ID,
+    val purchaseToken: String? = null,
+    val lastVerifiedEpochMs: Long = 0L
+) {
+    companion object {
+        const val PRO_PRODUCT_ID = "wrist_blackbox_pro_unlock"
+    }
+}
