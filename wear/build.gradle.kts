@@ -18,7 +18,7 @@ android {
 
         ndk {
             // Wear OS 64-bit compliance (required Sep 15, 2026)
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
