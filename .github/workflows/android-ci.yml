@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   build-and-test:
@@ -44,16 +45,47 @@ jobs:
         run: python3 -m pip install --quiet pyyaml pillow
 
       - name: Run static integrity check
-        run: python3 scripts/verify_project_integrity.py
+        run: |
+          set -o pipefail
+          python3 scripts/verify_project_integrity.py 2>&1 | tee -a /tmp/ci_build.log
 
       - name: Run core unit tests
-        run: gradle :core:test --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle :core:test --no-daemon --stacktrace 2>&1 | tee -a /tmp/ci_build.log
 
       - name: Build Wear OS debug APK
-        run: gradle :wear:assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle :wear:assembleDebug --no-daemon --stacktrace 2>&1 | tee -a /tmp/ci_build.log
 
       - name: Build Mobile debug APK
-        run: gradle :mobile:assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle :mobile:assembleDebug --no-daemon --stacktrace 2>&1 | tee -a /tmp/ci_build.log
+
+      - name: Publish failure log to GitHub Issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          touch /tmp/ci_build.log
+          {
+            echo "## CI Build Failure Log"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo ""
+            echo "### Error / Failure lines"
+            echo '```'
+            grep -E '^e:|FAILURE:|Execution failed|Caused by:|ERROR:|FAIL|ModuleNotFoundError|Incompatible' /tmp/ci_build.log | tail -n 80 || true
+            echo '```'
+            echo ""
+            echo "### Tail of build log (last 80 lines)"
+            echo '```'
+            tail -n 80 /tmp/ci_build.log || true
+            echo '```'
+          } > /tmp/issue_body.md
+          gh issue create --title "CI Failure: ${GITHUB_SHA::7} (run #${GITHUB_RUN_NUMBER})" --body-file /tmp/issue_body.md
 
       - name: Check if release signing secrets exist
         id: signing
