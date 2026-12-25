@@ -13,8 +13,8 @@ android {
         applicationId = "app.wristblackbox"
         minSdk = 30 // Wear OS 3.0+
         targetSdk = 35
-        versionCode = 100
-        versionName = "1.0.0"
+        versionCode = 120
+        versionName = "1.2.0"
 
         ndk {
             // Wear OS 64-bit compliance (required Sep 15, 2026)
@@ -60,10 +60,22 @@ android {
         buildConfig = true
     }
 
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = true
+        disable += listOf("IconLocation", "IconDuplicates")
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
@@ -79,10 +91,4 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.play.services.wearable)
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-    }
 }

@@ -11,21 +11,38 @@ import app.wristblackbox.core.model.Bookmark
 import app.wristblackbox.core.model.GapReason
 import app.wristblackbox.core.model.RecordingGap
 import app.wristblackbox.core.model.RetentionDays
+import app.wristblackbox.core.model.SettingsUpdatePayload
+import app.wristblackbox.core.model.TransferAck
+import app.wristblackbox.core.model.TransferManifest
 import app.wristblackbox.core.model.WatchIndexSnapshot
 import app.wristblackbox.core.protocol.DataLayerProtocol
 import app.wristblackbox.core.storage.RingBufferPlanner
+import app.wristblackbox.core.transfer.TransferState
+import app.wristblackbox.core.transfer.TransferStateMachine
 import app.wristblackbox.core.util.Sha256
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.File
 import java.util.UUID
 
+@Serializable
+data class PersistedTransferRecord(
+    val requestId: String,
+    val segmentIds: List<String>,
+    val createdAtEpochMs: Long,
+    val manifest: TransferManifest? = null,
+    val deleteSourceRequested: Boolean = false
+)
+
 /**
  * Thread-safe, atomic local metadata & audio segment store on Wear OS.
- * Enforces circular ring-buffer eviction while protecting pinned segments
- * and segments currently locked by an active watch-to-phone transfer.
+ * - Uses temp+rename atomic writes for index_v1.json.
+ * - Persists transfer locks across service recreation / process death with a 15-min stale timeout.
+ * - Protects pinned, bookmarked, active-recording, and pending-transfer segments from eviction.
+ * - Recovers cleanly from unclean shutdowns and removes 0-byte / corrupt orphan files.
  */
 class SegmentRepository(private val context: Context) {
 
@@ -33,11 +50,20 @@ class SegmentRepository(private val context: Context) {
     private val prefs = context.getSharedPreferences("wbb_wear_prefs", Context.MODE_PRIVATE)
     private val audioDir = File(context.filesDir, "segments").apply { mkdirs() }
     private val indexFile = File(context.filesDir, "index_v1.json")
+    private val transferLocksFile = File(context.filesDir, "transfer_locks_v1.json")
     private val planner = RingBufferPlanner()
-    private val activeTransferLocks = mutableSetOf<String>()
+
+    @Volatile
+    private var activeRecordingSegmentId: String? = null
+
+    private val activeTransfers: MutableMap<String, PersistedTransferRecord> = loadTransferLocks()
 
     private val _snapshot = MutableStateFlow(loadOrEmpty())
     val snapshot: StateFlow<WatchIndexSnapshot> = _snapshot.asStateFlow()
+
+    init {
+        recoverFromUncleanShutdown()
+    }
 
     var consentAccepted: Boolean
         get() = prefs.getBoolean("consent_accepted", false)
@@ -73,6 +99,78 @@ class SegmentRepository(private val context: Context) {
 
     fun resolveSegmentFile(segment: AudioSegment): File = File(audioDir, segment.fileName)
 
+    fun setActiveRecordingSegmentId(segmentId: String?) {
+        activeRecordingSegmentId = segmentId
+    }
+
+    /**
+     * Cleans up state if the OS killed the process mid-recording:
+     * - Marks isRecording=false and records SERVICE_RESTARTED gap.
+     * - Deletes corrupt/0-byte (<4KB) orphan .m4a files.
+     * - Drops index entries whose backing files disappeared or are unreadable/tiny.
+     */
+    fun recoverFromUncleanShutdown() = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        pruneStaleTransfersLocked(now)
+
+        val current = _snapshot.value
+        val validSegments = current.segments.filter { seg ->
+            val f = resolveSegmentFile(seg)
+            if (f.exists() && f.length() >= MIN_VALID_SEGMENT_BYTES) {
+                true
+            } else {
+                if (f.exists()) f.delete()
+                false
+            }
+        }
+
+        val knownNames = validSegments.map { it.fileName }.toSet()
+        audioDir.listFiles()?.forEach { file ->
+            val isTemp = file.name.endsWith(".tmp")
+            val isTinyOrOrphan = file.length() < MIN_VALID_SEGMENT_BYTES || file.name !in knownNames
+            if (file.isFile && (isTemp || (isTinyOrOrphan && file.name != "${activeRecordingSegmentId}.m4a"))) {
+                runCatching { file.delete() }
+            }
+        }
+
+        val updatedGaps = if (current.isRecording) {
+            val gapStart = validSegments.maxOfOrNull { it.endEpochMs } ?: current.updatedAtEpochMs
+            current.gaps + RecordingGap(
+                id = UUID.randomUUID().toString(),
+                startEpochMs = gapStart,
+                endEpochMs = now.coerceAtLeast(gapStart),
+                reason = GapReason.SERVICE_RESTARTED,
+                note = "Recovered after unclean stop"
+            )
+        } else {
+            current.gaps
+        }
+
+        val cleaned = current.copy(
+            isRecording = false,
+            segments = validSegments,
+            gaps = updatedGaps,
+            updatedAtEpochMs = now
+        )
+        persistLocked(cleaned)
+        runEvictionLocked(cleaned)
+    }
+
+    fun applySettingsUpdate(payload: SettingsUpdatePayload) = synchronized(lock) {
+        payload.retentionDays?.let { days ->
+            RetentionDays.entries.firstOrNull { it.days == days }?.let {
+                prefs.edit().putInt("retention_days", it.days).apply()
+            }
+        }
+        payload.batteryGuardPercent?.let { percent ->
+            prefs.edit().putInt("battery_guard_percent", percent.coerceIn(5, 40)).apply()
+        }
+        payload.qualityPreset?.let { preset ->
+            prefs.edit().putString("quality_preset", preset.name).apply()
+        }
+        runEvictionLocked(_snapshot.value)
+    }
+
     fun registerCompletedSegment(
         segmentId: String,
         file: File,
@@ -80,14 +178,21 @@ class SegmentRepository(private val context: Context) {
         endEpochMs: Long,
         preset: AudioQualityPreset
     ): AudioSegment? = synchronized(lock) {
-        if (!file.exists() || file.length() <= 0L) return null
+        if (!file.exists() || file.length() < MIN_VALID_SEGMENT_BYTES) {
+            runCatching { file.delete() }
+            return null
+        }
+        val sha256 = runCatching { Sha256.hashFile(file) }.getOrNull() ?: run {
+            runCatching { file.delete() }
+            return null
+        }
         val segment = AudioSegment(
             id = segmentId,
             fileName = file.name,
             startEpochMs = startEpochMs,
             endEpochMs = endEpochMs.coerceAtLeast(startEpochMs + 1L),
             sizeBytes = file.length(),
-            sha256Hex = Sha256.hashFile(file),
+            sha256Hex = sha256,
             bitrateBps = preset.bitrateBps,
             sampleRateHz = preset.sampleRateHz
         )
@@ -108,7 +213,7 @@ class SegmentRepository(private val context: Context) {
                 startEpochMs = startEpochMs,
                 endEpochMs = endEpochMs.coerceAtLeast(startEpochMs),
                 reason = reason,
-                note = note
+                note = note.take(120)
             )
             val current = _snapshot.value
             val cutoff = System.currentTimeMillis() - retentionDays.retentionMillis
@@ -122,7 +227,7 @@ class SegmentRepository(private val context: Context) {
             val current = _snapshot.value
             val matchingSegment = current.segments.lastOrNull {
                 timestampEpochMs in it.startEpochMs..it.endEpochMs
-            }
+            } ?: current.segments.lastOrNull()
             val bookmark = Bookmark(
                 id = UUID.randomUUID().toString(),
                 timestampEpochMs = timestampEpochMs,
@@ -151,28 +256,62 @@ class SegmentRepository(private val context: Context) {
         persistLocked(current.copy(isRecording = isRecording, updatedAtEpochMs = System.currentTimeMillis()))
     }
 
-    fun lockForTransfer(segmentIds: Collection<String>) = synchronized(lock) {
-        activeTransferLocks.addAll(segmentIds)
+    fun beginTransfer(requestId: String, segmentIds: List<String>, deleteSourceRequested: Boolean) =
+        synchronized(lock) {
+            pruneStaleTransfersLocked(System.currentTimeMillis())
+            activeTransfers[requestId] = PersistedTransferRecord(
+                requestId = requestId,
+                segmentIds = segmentIds.distinct(),
+                createdAtEpochMs = System.currentTimeMillis(),
+                manifest = null,
+                deleteSourceRequested = deleteSourceRequested
+            )
+            persistTransferLocksLocked()
+        }
+
+    fun attachTransferManifest(manifest: TransferManifest) = synchronized(lock) {
+        val existing = activeTransfers[manifest.requestId] ?: return@synchronized
+        activeTransfers[manifest.requestId] = existing.copy(manifest = manifest)
+        persistTransferLocksLocked()
     }
 
-    fun unlockAfterTransfer(segmentIds: Collection<String>, deleteAfterVerifiedAck: Boolean) = synchronized(lock) {
-        activeTransferLocks.removeAll(segmentIds.toSet())
+    fun completeTransferWithAck(ack: TransferAck): Boolean = synchronized(lock) {
+        val record = activeTransfers.remove(ack.requestId) ?: return false
+        persistTransferLocksLocked()
+
+        val manifest = record.manifest ?: return false
+        val sm = TransferStateMachine(TransferState.AwaitingAck(manifest))
+        val verified = sm.handleAck(ack, deleteSourceRequested = record.deleteSourceRequested)
         val current = _snapshot.value
-        if (deleteAfterVerifiedAck) {
-            val toDelete = current.segments.filter { it.id in segmentIds && !it.pinned }
-            toDelete.forEach { resolveSegmentFile(it).delete() }
-            val deletedIds = toDelete.map { it.id }.toSet()
-            persistLocked(
-                current.copy(
-                    segments = current.segments.filterNot { it.id in deletedIds },
-                    updatedAtEpochMs = System.currentTimeMillis()
+
+        if (verified) {
+            if (record.deleteSourceRequested) {
+                val protectedIds = current.bookmarks.mapNotNull { it.segmentId }.toSet()
+                val toDelete = current.segments.filter {
+                    it.id in record.segmentIds && !it.pinned && it.id !in protectedIds && it.id != activeRecordingSegmentId
+                }
+                toDelete.forEach { runCatching { resolveSegmentFile(it).delete() } }
+                val deletedIds = toDelete.map { it.id }.toSet()
+                persistLocked(
+                    current.copy(
+                        segments = current.segments.filterNot { it.id in deletedIds },
+                        updatedAtEpochMs = System.currentTimeMillis()
+                    )
                 )
-            )
-        } else {
-            val updated = current.segments.map {
-                if (it.id in segmentIds) it.copy(exportedCount = it.exportedCount + 1) else it
+            } else {
+                val updated = current.segments.map {
+                    if (it.id in record.segmentIds) it.copy(exportedCount = it.exportedCount + 1) else it
+                }
+                persistLocked(current.copy(segments = updated, updatedAtEpochMs = System.currentTimeMillis()))
             }
-            persistLocked(current.copy(segments = updated, updatedAtEpochMs = System.currentTimeMillis()))
+        }
+        runEvictionLocked(_snapshot.value)
+        verified
+    }
+
+    fun failTransfer(requestId: String) = synchronized(lock) {
+        if (activeTransfers.remove(requestId) != null) {
+            persistTransferLocksLocked()
         }
         runEvictionLocked(_snapshot.value)
     }
@@ -182,86 +321,139 @@ class SegmentRepository(private val context: Context) {
     }
 
     fun getCurrentBatteryPercent(): Int {
-        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val intent = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
         val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
         return if (level >= 0 && scale > 0) (level * 100) / scale else 100
     }
 
-    fun getFreeStorageBytes(): Long {
-        val stat = StatFs(context.filesDir.absolutePath)
-        return stat.availableBytes
-    }
+    fun getFreeStorageBytes(): Long = runCatching {
+        StatFs(context.filesDir.absolutePath).availableBytes
+    }.getOrElse { 0L }
 
     private fun runEvictionLocked(base: WatchIndexSnapshot) {
+        val now = System.currentTimeMillis()
+        pruneStaleTransfersLocked(now)
+
         val maxStorageBytes = when (retentionDays) {
             RetentionDays.ONE_DAY -> 900L * 1024L * 1024L      // 900 MB
             RetentionDays.THREE_DAYS -> 2_600L * 1024L * 1024L // 2.6 GB
             RetentionDays.SEVEN_DAYS -> 5_500L * 1024L * 1024L // 5.5 GB
         }
+
+        val lockedTransferIds = activeTransfers.values.flatMap { it.segmentIds }.toSet()
+        val bookmarkedSegmentIds = base.bookmarks.mapNotNull { it.segmentId }.toSet()
+        val protectedIds = buildSet {
+            addAll(bookmarkedSegmentIds)
+            activeRecordingSegmentId?.let { add(it) }
+        }
+
         val plan = planner.planEvictions(
             segments = base.segments,
-            nowEpochMs = System.currentTimeMillis(),
+            nowEpochMs = now,
             retentionDays = retentionDays,
             maxStorageBytes = maxStorageBytes,
             freeStorageBytes = getFreeStorageBytes(),
-            activeTransferSegmentIds = activeTransferLocks.toSet()
+            activeTransferSegmentIds = lockedTransferIds,
+            protectedSegmentIds = protectedIds
         )
-        if (plan.segmentsToDelete.isNotEmpty()) {
+
+        val cutoff = now - retentionDays.retentionMillis
+        val remainingSegments = if (plan.segmentsToDelete.isNotEmpty()) {
             val deleteIds = plan.segmentsToDelete.map { it.id }.toSet()
-            plan.segmentsToDelete.forEach { resolveSegmentFile(it).delete() }
-            val updated = base.copy(
-                segments = base.segments.filterNot { it.id in deleteIds },
-                updatedAtEpochMs = System.currentTimeMillis()
+            plan.segmentsToDelete.forEach { runCatching { resolveSegmentFile(it).delete() } }
+            base.segments.filterNot { it.id in deleteIds }
+        } else {
+            base.segments
+        }
+
+        val remainingIds = remainingSegments.map { it.id }.toSet()
+        val prunedBookmarks = base.bookmarks.filter { bm ->
+            bm.timestampEpochMs >= cutoff || (bm.segmentId != null && bm.segmentId in remainingIds)
+        }
+        val prunedGaps = base.gaps.filter { it.endEpochMs >= cutoff }
+
+        if (plan.segmentsToDelete.isNotEmpty() || prunedBookmarks.size != base.bookmarks.size || prunedGaps.size != base.gaps.size) {
+            persistLocked(
+                base.copy(
+                    segments = remainingSegments,
+                    bookmarks = prunedBookmarks,
+                    gaps = prunedGaps,
+                    updatedAtEpochMs = now
+                )
             )
-            persistLocked(updated)
         } else {
             publishLocked(base)
+        }
+    }
+
+    private fun pruneStaleTransfersLocked(nowEpochMs: Long) {
+        val staleKeys = activeTransfers.entries
+            .filter { nowEpochMs - it.value.createdAtEpochMs > TRANSFER_LOCK_TIMEOUT_MS }
+            .map { it.key }
+        if (staleKeys.isNotEmpty()) {
+            staleKeys.forEach { activeTransfers.remove(it) }
+            persistTransferLocksLocked()
         }
     }
 
     private fun publish() = synchronized(lock) { publishLocked(_snapshot.value) }
 
     private fun publishLocked(base: WatchIndexSnapshot) {
-        val enriched = base.copy(
-            batteryPercent = getCurrentBatteryPercent(),
-            freeStorageBytes = getFreeStorageBytes(),
-            usedByAppBytes = base.segments.sumOf { it.sizeBytes },
-            retentionDays = retentionDays.days,
-            batteryGuardPercent = batteryGuardPercent,
-            qualityPreset = qualityPreset,
-            updatedAtEpochMs = System.currentTimeMillis()
-        )
-        _snapshot.value = enriched
+        _snapshot.value = enrich(base)
     }
 
     private fun persistLocked(snapshot: WatchIndexSnapshot) {
-        val enriched = snapshot.copy(
-            batteryPercent = getCurrentBatteryPercent(),
-            freeStorageBytes = getFreeStorageBytes(),
-            usedByAppBytes = snapshot.segments.sumOf { it.sizeBytes },
-            retentionDays = retentionDays.days,
-            batteryGuardPercent = batteryGuardPercent,
-            qualityPreset = qualityPreset
-        )
-        val tmp = File(context.filesDir, "index_v1.json.tmp")
-        tmp.writeText(DataLayerProtocol.json.encodeToString(enriched))
-        if (!tmp.renameTo(indexFile)) {
-            indexFile.writeText(DataLayerProtocol.json.encodeToString(enriched))
-            tmp.delete()
-        }
+        val enriched = enrich(snapshot)
+        writeAtomically(indexFile, DataLayerProtocol.json.encodeToString(enriched))
         _snapshot.value = enriched
     }
 
-    private fun loadOrEmpty(): WatchIndexSnapshot {
-        return runCatching {
-            if (indexFile.exists()) {
-                DataLayerProtocol.json.decodeFromString<WatchIndexSnapshot>(indexFile.readText())
-            } else {
-                emptySnapshot()
-            }
-        }.getOrElse { emptySnapshot() }
+    private fun persistTransferLocksLocked() {
+        writeAtomically(transferLocksFile, DataLayerProtocol.json.encodeToString(activeTransfers.toMap()))
     }
+
+    private fun writeAtomically(target: File, content: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        runCatching {
+            tmp.writeText(content)
+            if (!tmp.renameTo(target)) {
+                target.writeText(content)
+                tmp.delete()
+            }
+        }.onFailure {
+            runCatching { tmp.delete() }
+        }
+    }
+
+    private fun enrich(base: WatchIndexSnapshot): WatchIndexSnapshot = base.copy(
+        batteryPercent = getCurrentBatteryPercent(),
+        freeStorageBytes = getFreeStorageBytes(),
+        usedByAppBytes = base.segments.sumOf { it.sizeBytes },
+        retentionDays = retentionDays.days,
+        batteryGuardPercent = batteryGuardPercent,
+        qualityPreset = qualityPreset
+    )
+
+    private fun loadOrEmpty(): WatchIndexSnapshot = runCatching {
+        if (indexFile.exists()) {
+            DataLayerProtocol.json.decodeFromString<WatchIndexSnapshot>(indexFile.readText())
+        } else {
+            emptySnapshot()
+        }
+    }.getOrElse { emptySnapshot() }
+
+    private fun loadTransferLocks(): MutableMap<String, PersistedTransferRecord> = runCatching {
+        if (transferLocksFile.exists()) {
+            DataLayerProtocol.json.decodeFromString<Map<String, PersistedTransferRecord>>(
+                transferLocksFile.readText()
+            ).toMutableMap()
+        } else {
+            mutableMapOf()
+        }
+    }.getOrElse { mutableMapOf() }
 
     private fun emptySnapshot() = WatchIndexSnapshot(
         updatedAtEpochMs = System.currentTimeMillis(),
@@ -276,4 +468,9 @@ class SegmentRepository(private val context: Context) {
         gaps = emptyList(),
         bookmarks = emptyList()
     )
+
+    companion object {
+        const val MIN_VALID_SEGMENT_BYTES = 4096L
+        private const val TRANSFER_LOCK_TIMEOUT_MS = 15L * 60L * 1000L
+    }
 }

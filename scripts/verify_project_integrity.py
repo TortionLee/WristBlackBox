@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Automated static integrity & algorithmic verification suite for Wrist BlackBox v1.1 (Cloud-Ready).
+Automated static integrity & algorithmic verification suite for Wrist BlackBox v1.2 (Hardened).
 Checks manifests, permissions, mipmap icons, Billing 9.0.0 compliance, 64-bit Wear OS compliance,
-Gradle 8.10.2 / AGP 8.7.3 / Kotlin 2.1.0 alignment, GitHub Actions YAML, Privacy Policy HTML,
-Play Store 512x512 PNG icon specs, localization keys, and core logic parity.
+Gradle 8.10.2 / AGP 8.7.3 / Kotlin 2.3.0 alignment, GitHub Actions YAML (Lint + R8 + auto-Issue),
+Privacy Policy HTML, Play Store 512x512 PNG icon specs, localization keys, and v1.2 hardening guards.
 """
 import hashlib
 import sys
@@ -41,13 +41,17 @@ required_files = [
     "core/src/main/kotlin/app/wristblackbox/core/billing/EntitlementManager.kt",
     "core/src/test/kotlin/app/wristblackbox/core/CoreDomainTest.kt",
     "wear/build.gradle.kts",
+    "wear/proguard-rules.pro",
     "wear/src/main/AndroidManifest.xml",
+    "wear/src/main/kotlin/app/wristblackbox/wear/recording/SegmentRepository.kt",
     "wear/src/main/kotlin/app/wristblackbox/wear/recording/RecordingService.kt",
     "wear/src/main/kotlin/app/wristblackbox/wear/recording/AudioClipExtractor.kt",
     "wear/src/main/kotlin/app/wristblackbox/wear/sync/WearDataLayerService.kt",
     "wear/src/main/kotlin/app/wristblackbox/wear/ui/WearMainActivity.kt",
     "mobile/build.gradle.kts",
+    "mobile/proguard-rules.pro",
     "mobile/src/main/AndroidManifest.xml",
+    "mobile/src/main/kotlin/app/wristblackbox/mobile/data/LocalClipStore.kt",
     "mobile/src/main/kotlin/app/wristblackbox/mobile/data/BillingRepository.kt",
     "mobile/src/main/kotlin/app/wristblackbox/mobile/data/PhoneSyncClient.kt",
     "mobile/src/main/kotlin/app/wristblackbox/mobile/ui/MainActivity.kt",
@@ -55,11 +59,12 @@ required_files = [
     "docs/play_store_icon_512.png",
     "docs/privacy-policy.html",
     "docs/05_Cloud_First_GitHub_Guide_KO.md",
+    "docs/06_v1.2_Commercial_Audit_Report_KO.md",
 ]
 for rel in required_files:
     check(f"Exists: {rel}", (ROOT / rel).is_file(), "Missing file")
 
-# 2. Launcher mipmap icon presence (fixes @mipmap/ic_launcher resource linking)
+# 2. Launcher mipmap icon presence
 for mod in ["wear", "mobile"]:
     for density in ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"]:
         p = ROOT / mod / "src/main/res" / density / "ic_launcher.png"
@@ -110,23 +115,50 @@ gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
 
 check("Gradle wrapper pinned to 8.10.2", "gradle-8.10.2-bin.zip" in wrapper_props)
 check("CI uses setup-gradle@v6 with 8.10.2", "gradle/actions/setup-gradle@v6" in ci_yaml and "gradle-version: '8.10.2'" in ci_yaml)
+check("CI has issues: write permission", "issues: write" in ci_yaml)
+check("CI runs Android Lint", ":wear:lintDebug :mobile:lintDebug" in ci_yaml)
+check("CI verifies unsigned R8 release", ":wear:assembleRelease :mobile:assembleRelease" in ci_yaml)
 check(".gitignore protects keystores", "*.jks" in gitignore and "*.keystore" in gitignore)
 
-# 6. Privacy Policy HTML sanity check
+# 6. Privacy Policy HTML sanity check (no hardcoded personal gmail)
 html = (ROOT / "docs/privacy-policy.html").read_text(encoding="utf-8")
 check("Privacy HTML has DOCTYPE & KO/EN toggle", "<!DOCTYPE html>" in html and "lang-ko" in html and "lang-en" in html)
+check("Privacy HTML does not leak personal gmail", "tortion.lee@gmail.com" not in html)
 
-# 7. Gradle & Billing Library 9.0.0 & 64-bit checks
+# 7. Gradle & Kotlin 2.3.0 & Billing Library 9.0.0 & 64-bit checks
 toml = (ROOT / "gradle/libs.versions.toml").read_text(encoding="utf-8")
 wear_gradle = (ROOT / "wear/build.gradle.kts").read_text(encoding="utf-8")
+mobile_gradle = (ROOT / "mobile/build.gradle.kts").read_text(encoding="utf-8")
 billing_kt = (ROOT / "mobile/src/main/kotlin/app/wristblackbox/mobile/data/BillingRepository.kt").read_text(encoding="utf-8")
 
+check("Kotlin 2.3.0 configured", 'kotlin = "2.3.0"' in toml)
+check("Wear uses top-level compilerOptions DSL", "compilerOptions" in wear_gradle and "kotlinOptions" not in wear_gradle)
+check("Mobile uses top-level compilerOptions DSL", "compilerOptions" in mobile_gradle and "kotlinOptions" not in mobile_gradle)
 check("Billing Library 9.0.0 configured", 'billingKtx = "9.0.0"' in toml)
 check("PendingPurchasesParams one-time enabled", "enableOneTimeProducts()" in billing_kt)
-check("Billing uses queryProductDetailsResult.productDetailsList", "productDetailsResult.productDetailsList" in billing_kt)
+check("Billing handles PENDING state", "Purchase.PurchaseState.PENDING" in billing_kt)
+check("Billing checks unfetchedProductList", "unfetchedProductList" in billing_kt)
 check("Wear OS arm64-v8a 64-bit filter set", '"arm64-v8a"' in wear_gradle)
 
-# 8. KO / EN string key parity check
+# 8. v1.2 Hardening guards
+seg_repo = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/recording/SegmentRepository.kt").read_text(encoding="utf-8")
+extractor = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/recording/AudioClipExtractor.kt").read_text(encoding="utf-8")
+rec_svc = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/recording/RecordingService.kt").read_text(encoding="utf-8")
+wear_sync = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/sync/WearDataLayerService.kt").read_text(encoding="utf-8")
+phone_sync = (ROOT / "mobile/src/main/kotlin/app/wristblackbox/mobile/data/PhoneSyncClient.kt").read_text(encoding="utf-8")
+main_act = (ROOT / "mobile/src/main/kotlin/app/wristblackbox/mobile/ui/MainActivity.kt").read_text(encoding="utf-8")
+
+check("SegmentRepository has recoverFromUncleanShutdown", "fun recoverFromUncleanShutdown()" in seg_repo)
+check("SegmentRepository persists transfer locks", "transfer_locks_v1.json" in seg_repo)
+check("SegmentRepository protects bookmarked segments", "protectedSegmentIds" in seg_repo)
+check("AudioClipExtractor enforces monotonic PTS", "lastWrittenPtsUs" in extractor)
+check("RecordingService checks RECORD_AUDIO permission", "hasRecordPermission()" in rec_svc)
+check("WearDataLayerService handles PATH_UPDATE_SETTINGS", "PATH_UPDATE_SETTINGS" in wear_sync)
+check("PhoneSyncClient sends PATH_UPDATE_SETTINGS", "PATH_UPDATE_SETTINGS" in phone_sync)
+check("Mobile MainActivity includes MediaPlayer playback", "MediaPlayer()" in main_act)
+check("Mobile MainActivity renders gaps & bookmarks", "TimelineEntry.GapEntry" in main_act and "TimelineEntry.BookmarkEntry" in main_act)
+
+# 9. KO / EN string key parity check
 def string_keys(path: Path):
     tree = ET.parse(path)
     return {el.attrib["name"] for el in tree.getroot().findall("string")}
@@ -142,19 +174,23 @@ check(
     == string_keys(ROOT / "mobile/src/main/res/values-ko/strings.xml"),
 )
 
-# 9. Core algorithm parity simulation tests
+# 10. Core algorithm parity simulation tests
 HOUR = 3600_000
 MB = 1024 * 1024
 now = 100 * HOUR
 segs = [
     {"id": "old_pinned", "start": now - 40 * HOUR, "end": now - 39 * HOUR, "size": 10 * MB, "pinned": True},
     {"id": "old_locked", "start": now - 38 * HOUR, "end": now - 37 * HOUR, "size": 10 * MB, "pinned": False},
+    {"id": "old_bookmarked", "start": now - 37 * HOUR, "end": now - 36 * HOUR, "size": 10 * MB, "pinned": False},
     {"id": "old_free", "start": now - 36 * HOUR, "end": now - 35 * HOUR, "size": 10 * MB, "pinned": False},
     {"id": "recent", "start": now - 2 * HOUR, "end": now - 1 * HOUR, "size": 10 * MB, "pinned": False},
 ]
 cutoff = now - 24 * HOUR
-evicted = [s["id"] for s in segs if not s["pinned"] and s["id"] != "old_locked" and s["end"] < cutoff]
-check("Sim: RingBuffer protects pinned & locked", evicted == ["old_free"])
+evicted = [
+    s["id"] for s in segs
+    if not s["pinned"] and s["id"] not in {"old_locked", "old_bookmarked"} and s["end"] < cutoff
+]
+check("Sim: RingBuffer protects pinned, locked & bookmarked", evicted == ["old_free"])
 
 h = hashlib.sha256(b"hello").hexdigest()
 check("Sim: SHA-256 test vector matches Kotlin unit test", h == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")

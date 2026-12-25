@@ -13,9 +13,9 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Build, Test & Package (Wear OS + Mobile)
+    name: Build, Test, Lint & R8 Check (Wear OS + Mobile)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -47,45 +47,27 @@ jobs:
       - name: Run static integrity check
         run: |
           set -o pipefail
-          python3 scripts/verify_project_integrity.py 2>&1 | tee -a /tmp/ci_build.log
+          python3 scripts/verify_project_integrity.py 2>&1 | tee build_failure.log
 
       - name: Run core unit tests
         run: |
           set -o pipefail
-          gradle :core:test --no-daemon --stacktrace 2>&1 | tee -a /tmp/ci_build.log
+          gradle :core:test --no-daemon --stacktrace 2>&1 | tee -a build_failure.log
 
       - name: Build Wear OS debug APK
         run: |
           set -o pipefail
-          gradle :wear:assembleDebug --no-daemon --stacktrace 2>&1 | tee -a /tmp/ci_build.log
+          gradle :wear:assembleDebug --no-daemon --stacktrace 2>&1 | tee -a build_failure.log
 
       - name: Build Mobile debug APK
         run: |
           set -o pipefail
-          gradle :mobile:assembleDebug --no-daemon --stacktrace 2>&1 | tee -a /tmp/ci_build.log
+          gradle :mobile:assembleDebug --no-daemon --stacktrace 2>&1 | tee -a build_failure.log
 
-      - name: Publish failure log to GitHub Issue
-        if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Run Android Lint (Wear OS + Mobile)
         run: |
-          touch /tmp/ci_build.log
-          {
-            echo "## CI Build Failure Log"
-            echo "- Commit: \`${GITHUB_SHA}\`"
-            echo "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            echo ""
-            echo "### Error / Failure lines"
-            echo '```'
-            grep -E '^e:|FAILURE:|Execution failed|Caused by:|ERROR:|FAIL|ModuleNotFoundError|Incompatible' /tmp/ci_build.log | tail -n 80 || true
-            echo '```'
-            echo ""
-            echo "### Tail of build log (last 80 lines)"
-            echo '```'
-            tail -n 80 /tmp/ci_build.log || true
-            echo '```'
-          } > /tmp/issue_body.md
-          gh issue create --title "CI Failure: ${GITHUB_SHA::7} (run #${GITHUB_RUN_NUMBER})" --body-file /tmp/issue_body.md
+          set -o pipefail
+          gradle :wear:lintDebug :mobile:lintDebug --no-daemon --stacktrace 2>&1 | tee -a build_failure.log
 
       - name: Check if release signing secrets exist
         id: signing
@@ -100,8 +82,14 @@ jobs:
             echo "$KEYSTORE_B64" | base64 --decode > "${RUNNER_TEMP}/upload-keystore.jks"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "Release signing secrets not configured; skipping signed AAB build."
+            echo "Release signing secrets not configured; running unsigned R8 verification instead."
           fi
+
+      - name: Verify unsigned R8 release builds (no signing key)
+        if: steps.signing.outputs.enabled != 'true'
+        run: |
+          set -o pipefail
+          gradle :wear:assembleRelease :mobile:assembleRelease --no-daemon --stacktrace 2>&1 | tee -a build_failure.log
 
       - name: Build signed Wear OS & Mobile release AABs
         if: steps.signing.outputs.enabled == 'true'
@@ -111,11 +99,26 @@ jobs:
           WBB_KEY_ALIAS: ${{ secrets.WBB_KEY_ALIAS }}
           WBB_KEY_PASSWORD: ${{ secrets.WBB_KEY_PASSWORD }}
         run: |
-          gradle :wear:bundleRelease :mobile:bundleRelease --no-daemon --stacktrace
+          set -o pipefail
+          gradle :wear:bundleRelease :mobile:bundleRelease --no-daemon --stacktrace 2>&1 | tee -a build_failure.log
 
       - name: Clean up temporary keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/upload-keystore.jks"
+
+      - name: Post failure log to public GitHub Issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          ERRORS=$(grep -E "^(e: |FAILURE:|Caused by:|\[FAIL\])" build_failure.log | head -n 40 || true)
+          TAIL=$(tail -n 80 build_failure.log || true)
+          BODY=$(printf "Commit: \`%s\` (run #%s)\nRun URL: https://github.com/%s/actions/runs/%s\n\n### Key Errors\n\`\`\`\n%s\n\`\`\`\n\n### Log Tail\n\`\`\`\n%s\n\`\`\`\n" \
+            "$SHORT_SHA" "$GITHUB_RUN_NUMBER" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$ERRORS" "$TAIL")
+          gh issue create \
+            --title "CI Failure: ${SHORT_SHA} (run #${GITHUB_RUN_NUMBER})" \
+            --body "$BODY" || true
 
       - name: Upload debug APKs
         uses: actions/upload-artifact@v4
@@ -127,12 +130,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Upload core test reports
+      - name: Upload core test & lint reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: core-test-reports
-          path: core/build/reports/tests/test/
+          name: core-test-and-lint-reports
+          path: |
+            core/build/reports/tests/test/
+            wear/build/reports/lint-results-debug.*
+            mobile/build/reports/lint-results-debug.*
           if-no-files-found: warn
           retention-days: 14
 

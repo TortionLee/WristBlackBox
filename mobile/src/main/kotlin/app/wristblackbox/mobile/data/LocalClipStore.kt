@@ -22,7 +22,12 @@ data class ImportedClip(
     val importedAtEpochMs: Long
 )
 
+/**
+ * Thread-safe local store for imported audio clips and their SHA-256 verified manifest.
+ * All manifest updates use atomic temp+rename writes.
+ */
 class LocalClipStore(private val context: Context) {
+    private val lock = Any()
     private val clipsDir = File(context.filesDir, "clips").apply { mkdirs() }
     private val manifestFile = File(context.filesDir, "imported_clips.json")
 
@@ -31,22 +36,46 @@ class LocalClipStore(private val context: Context) {
 
     fun targetFileFor(requestId: String): File = File(clipsDir, "clip_$requestId.m4a")
 
-    fun saveImportedClip(clip: ImportedClip) {
+    fun tempFileFor(requestId: String): File = File(clipsDir, "clip_$requestId.m4a.tmp")
+
+    fun resolveFile(clip: ImportedClip): File = File(clipsDir, clip.fileName)
+
+    fun commitTempFile(tempFile: File, targetFile: File): Boolean {
+        if (!tempFile.exists() || tempFile.length() <= 0L) {
+            runCatching { tempFile.delete() }
+            return false
+        }
+        if (targetFile.exists()) targetFile.delete()
+        if (tempFile.renameTo(targetFile)) {
+            return true
+        }
+        return runCatching {
+            tempFile.copyTo(targetFile, overwrite = true)
+            tempFile.delete()
+            targetFile.exists() && targetFile.length() > 0L
+        }.getOrElse {
+            runCatching { tempFile.delete() }
+            runCatching { targetFile.delete() }
+            false
+        }
+    }
+
+    fun saveImportedClip(clip: ImportedClip) = synchronized(lock) {
         val updated = (_clips.value.filterNot { it.requestId == clip.requestId } + clip)
             .sortedByDescending { it.startEpochMs }
-        manifestFile.writeText(DataLayerProtocol.json.encodeToString(updated))
+        persistManifestLocked(updated)
         _clips.value = updated
     }
 
-    fun deleteClip(clip: ImportedClip) {
-        File(clipsDir, clip.fileName).delete()
+    fun deleteClip(clip: ImportedClip) = synchronized(lock) {
+        runCatching { resolveFile(clip).delete() }
         val updated = _clips.value.filterNot { it.requestId == clip.requestId }
-        manifestFile.writeText(DataLayerProtocol.json.encodeToString(updated))
+        persistManifestLocked(updated)
         _clips.value = updated
     }
 
     fun buildShareIntent(clip: ImportedClip): Intent {
-        val file = File(clipsDir, clip.fileName)
+        val file = resolveFile(clip)
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
@@ -59,9 +88,23 @@ class LocalClipStore(private val context: Context) {
         }
     }
 
+    private fun persistManifestLocked(clips: List<ImportedClip>) {
+        val tmp = File(context.filesDir, "imported_clips.json.tmp")
+        runCatching {
+            tmp.writeText(DataLayerProtocol.json.encodeToString(clips))
+            if (!tmp.renameTo(manifestFile)) {
+                manifestFile.writeText(DataLayerProtocol.json.encodeToString(clips))
+                tmp.delete()
+            }
+        }.onFailure {
+            runCatching { tmp.delete() }
+        }
+    }
+
     private fun load(): List<ImportedClip> = runCatching {
         if (manifestFile.exists()) {
             DataLayerProtocol.json.decodeFromString<List<ImportedClip>>(manifestFile.readText())
+                .filter { resolveFile(it).exists() && resolveFile(it).length() > 0L }
         } else {
             emptyList()
         }

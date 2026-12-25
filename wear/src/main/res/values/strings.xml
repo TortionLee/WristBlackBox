@@ -7,6 +7,7 @@
     <string name="action_stop">Stop</string>
     <string name="action_start">Start</string>
     <string name="action_bookmark">Bookmark</string>
+    <string name="bookmark_saved">Saved!</string>
     <string name="status_idle">Ready</string>
     <string name="status_recording">Recording</string>
     <string name="consent_title">Local Recording Notice</string>

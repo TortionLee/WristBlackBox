@@ -14,8 +14,9 @@ data class EvictionPlan(
  * Guarantees:
  * 1) Pinned segments are NEVER automatically evicted.
  * 2) Segments locked by an in-flight export transfer are NEVER evicted until ACK completes.
- * 3) Oldest unpinned, unlocked segments are evicted first when age exceeds retention OR
- *    total storage exceeds maxStorageBytes (or watch free space drops below reserveFreeBytes).
+ * 3) Explicitly protected segments (e.g., bookmarked or active recording) are skipped until unpinned.
+ * 4) Oldest eligible segments are evicted first when age exceeds retention OR
+ *    total storage exceeds maxStorageBytes (or watch free space drops below minReserveFreeBytes).
  */
 class RingBufferPlanner {
 
@@ -26,10 +27,15 @@ class RingBufferPlanner {
         maxStorageBytes: Long,
         freeStorageBytes: Long,
         minReserveFreeBytes: Long = 300L * 1024L * 1024L, // 300 MB safety cushion
-        activeTransferSegmentIds: Set<String> = emptySet()
+        activeTransferSegmentIds: Set<String> = emptySet(),
+        protectedSegmentIds: Set<String> = emptySet()
     ): EvictionPlan {
         val candidates = segments
-            .filter { !it.pinned && it.id !in activeTransferSegmentIds }
+            .filter {
+                !it.pinned &&
+                    it.id !in activeTransferSegmentIds &&
+                    it.id !in protectedSegmentIds
+            }
             .sortedBy { it.startEpochMs }
 
         val toDelete = mutableListOf<AudioSegment>()

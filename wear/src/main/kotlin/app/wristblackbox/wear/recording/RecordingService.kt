@@ -1,5 +1,6 @@
 package app.wristblackbox.wear.recording
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -16,6 +18,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import app.wristblackbox.core.model.AudioQualityPreset
 import app.wristblackbox.core.model.GapReason
 import app.wristblackbox.wear.R
@@ -34,10 +37,12 @@ import java.util.UUID
 
 /**
  * Transparent standalone Wear OS microphone recording foreground service.
+ * - Verifies RECORD_AUDIO permission before starting MediaRecorder.
  * - Rotates AAC-LC .m4a segments every 5 minutes to protect against sudden power loss.
- * - Detects phone call / audio focus interruptions and records explicit gap timestamps.
+ * - Detects phone call / audio focus interruptions and records explicit gap timestamps + reasons.
  * - Stops gracefully when battery falls below the user's Battery Guard threshold.
- * - Displays an unmistakable ongoing notification with a 1-tap Stop action.
+ * - Cleans up 0-byte / corrupt files on short stops or RuntimeException.
+ * - Displays an unmistakable ongoing notification with Bookmark and Stop actions.
  */
 class RecordingService : Service() {
 
@@ -54,6 +59,7 @@ class RecordingService : Service() {
     private var activePreset: AudioQualityPreset = AudioQualityPreset.STANDARD_64K
     private var rotationJob: Job? = null
     private var gapStartMs: Long? = null
+    private var gapReasonNote: String = ""
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
@@ -61,6 +67,11 @@ class RecordingService : Service() {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 if (recorder != null) {
                     gapStartMs = System.currentTimeMillis()
+                    gapReasonNote = if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                        "AUDIOFOCUS_LOSS_TRANSIENT"
+                    } else {
+                        "AUDIOFOCUS_LOSS"
+                    }
                     finalizeCurrentSegment()
                     repository.setRecordingFlag(false)
                 }
@@ -68,9 +79,16 @@ class RecordingService : Service() {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 val gs = gapStartMs
                 if (gs != null && recorder == null) {
-                    repository.recordGap(gs, System.currentTimeMillis(), GapReason.AUDIO_FOCUS_LOST)
+                    repository.recordGap(gs, System.currentTimeMillis(), GapReason.AUDIO_FOCUS_LOST, gapReasonNote)
                     gapStartMs = null
-                    startNewSegment()
+                    gapReasonNote = ""
+                    if (hasRecordPermission()) {
+                        startNewSegment()
+                    } else {
+                        val now = System.currentTimeMillis()
+                        repository.recordGap(now, now, GapReason.PERMISSION_REVOKED, "Permission lost during focus gap")
+                        stopRecordingAndSelf()
+                    }
                 }
             }
         }
@@ -94,6 +112,12 @@ class RecordingService : Service() {
                 return START_STICKY
             }
             else -> {
+                if (!hasRecordPermission()) {
+                    val now = System.currentTimeMillis()
+                    repository.recordGap(now, now, GapReason.PERMISSION_REVOKED, "RECORD_AUDIO denied")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 startForegroundCompat()
                 if (rotationJob == null) {
                     acquireWakeLock()
@@ -104,6 +128,13 @@ class RecordingService : Service() {
                 return START_STICKY
             }
         }
+    }
+
+    private fun hasRecordPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun startForegroundCompat() {
@@ -123,6 +154,12 @@ class RecordingService : Service() {
         rotationJob = serviceScope.launch {
             while (isActive) {
                 delay(CHECK_INTERVAL_MS)
+                if (!hasRecordPermission()) {
+                    val now = System.currentTimeMillis()
+                    repository.recordGap(now, now, GapReason.PERMISSION_REVOKED, "Permission revoked mid-recording")
+                    stopRecordingAndSelf()
+                    break
+                }
                 val battery = repository.getCurrentBatteryPercent()
                 if (battery <= repository.batteryGuardPercent) {
                     val now = System.currentTimeMillis()
@@ -150,17 +187,25 @@ class RecordingService : Service() {
     }
 
     private fun startNewSegment() {
+        if (!hasRecordPermission()) {
+            val now = System.currentTimeMillis()
+            repository.recordGap(now, now, GapReason.PERMISSION_REVOKED, "RECORD_AUDIO missing")
+            stopRecordingAndSelf()
+            return
+        }
+
         val segmentId = UUID.randomUUID().toString()
         val file = repository.newSegmentFile(segmentId)
         val preset = repository.qualityPreset
+        var candidate: MediaRecorder? = null
         try {
-            val mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            candidate = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(this)
             } else {
                 @Suppress("DEPRECATION")
                 MediaRecorder()
             }
-            mediaRecorder.apply {
+            candidate.apply {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -171,18 +216,24 @@ class RecordingService : Service() {
                 prepare()
                 start()
             }
-            recorder = mediaRecorder
+            recorder = candidate
             activeSegmentId = segmentId
             activeSegmentFile = file
             activeSegmentStartMs = System.currentTimeMillis()
             activePreset = preset
+            repository.setActiveRecordingSegmentId(segmentId)
             repository.setRecordingFlag(true)
         } catch (e: SecurityException) {
+            runCatching { candidate?.release() }
+            runCatching { file.delete() }
             val now = System.currentTimeMillis()
             repository.recordGap(now, now, GapReason.PERMISSION_REVOKED, e.message ?: "")
             stopRecordingAndSelf()
         } catch (_: Exception) {
-            file.delete()
+            runCatching { candidate?.release() }
+            runCatching { file.delete() }
+            val now = System.currentTimeMillis()
+            repository.recordGap(now, now, GapReason.SERVICE_RESTARTED, "MediaRecorder start failed")
             stopRecordingAndSelf()
         }
     }
@@ -197,29 +248,45 @@ class RecordingService : Service() {
         recorder = null
         activeSegmentId = null
         activeSegmentFile = null
+        repository.setActiveRecordingSegmentId(null)
 
-        runCatching {
+        var stopSucceeded = true
+        try {
             rec.stop()
-        }
-        runCatching {
-            rec.release()
+        } catch (_: RuntimeException) {
+            // Very short recording or hardware stop error leaves an invalid MP4 container
+            stopSucceeded = false
+        } finally {
+            runCatching { rec.release() }
         }
 
         if (segId != null && segFile != null) {
-            repository.registerCompletedSegment(
-                segmentId = segId,
-                file = segFile,
-                startEpochMs = startMs,
-                endEpochMs = System.currentTimeMillis(),
-                preset = preset
-            )
+            if (stopSucceeded && segFile.exists() && segFile.length() >= SegmentRepository.MIN_VALID_SEGMENT_BYTES) {
+                repository.registerCompletedSegment(
+                    segmentId = segId,
+                    file = segFile,
+                    startEpochMs = startMs,
+                    endEpochMs = System.currentTimeMillis(),
+                    preset = preset
+                )
+            } else {
+                runCatching { segFile.delete() }
+            }
         }
+    }
+
+    private fun flushOpenGapIfAny() {
+        val gs = gapStartMs ?: return
+        repository.recordGap(gs, System.currentTimeMillis(), GapReason.AUDIO_FOCUS_LOST, gapReasonNote)
+        gapStartMs = null
+        gapReasonNote = ""
     }
 
     private fun stopRecordingAndSelf() {
         rotationJob?.cancel()
         rotationJob = null
         finalizeCurrentSegment()
+        flushOpenGapIfAny()
         repository.setRecordingFlag(false)
         abandonAudioFocus()
         releaseWakeLock()
@@ -242,18 +309,22 @@ class RecordingService : Service() {
     }
 
     private fun abandonAudioFocus() {
-        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        focusRequest?.let { runCatching { audioManager.abandonAudioFocusRequest(it) } }
         focusRequest = null
     }
 
     private fun acquireWakeLock() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (wakeLock?.isHeld == true) return
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WristBlackBox::MicRecording")
-            .apply { acquire(12 * 60 * 60 * 1000L) } // Max 12h safety timeout
+            .apply {
+                setReferenceCounted(false)
+                acquire(MAX_WAKELOCK_MS)
+            }
     }
 
     private fun releaseWakeLock() {
-        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock?.let { if (it.isHeld) runCatching { it.release() } }
         wakeLock = null
     }
 
@@ -301,7 +372,10 @@ class RecordingService : Service() {
     }
 
     override fun onDestroy() {
+        rotationJob?.cancel()
+        rotationJob = null
         finalizeCurrentSegment()
+        flushOpenGapIfAny()
         repository.setRecordingFlag(false)
         abandonAudioFocus()
         releaseWakeLock()
@@ -321,5 +395,6 @@ class RecordingService : Service() {
         private const val SEGMENT_DURATION_MS = 5L * 60L * 1000L // 5-minute rotating chunks
         private const val CHECK_INTERVAL_MS = 15L * 1000L
         private const val MIN_CRITICAL_FREE_BYTES = 120L * 1024L * 1024L // 120 MB emergency stop
+        private const val MAX_WAKELOCK_MS = 12L * 60L * 60L * 1000L // 12h safety timeout
     }
 }

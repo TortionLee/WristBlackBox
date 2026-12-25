@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 /**
  * Encoding presets for standalone watch recording.
- * Default matches the master plan hypothesis: Mono AAC-LC 64 kbps (~691 MB / 24h).
+ * Default matches the master plan hypothesis: Mono AAC-LC 64 kbps (~659 MiB / 691 MB decimal per 24h).
  */
 @Serializable
 enum class AudioQualityPreset(
@@ -98,6 +98,13 @@ data class WatchIndexSnapshot(
     val segments: List<AudioSegment>,
     val gaps: List<RecordingGap>,
     val bookmarks: List<Bookmark>
+)
+
+@Serializable
+data class SettingsUpdatePayload(
+    val retentionDays: Int? = null,
+    val batteryGuardPercent: Int? = null,
+    val qualityPreset: AudioQualityPreset? = null
 )
 
 @Serializable

@@ -2,6 +2,7 @@ package app.wristblackbox.mobile.data
 
 import android.content.Context
 import app.wristblackbox.core.model.ExportRequest
+import app.wristblackbox.core.model.SettingsUpdatePayload
 import app.wristblackbox.core.model.TransferAck
 import app.wristblackbox.core.model.TransferAckStatus
 import app.wristblackbox.core.model.TransferManifest
@@ -25,8 +26,10 @@ import java.util.UUID
 
 /**
  * Companion-side Wear OS Data Layer client.
- * Requests metadata-only timeline snapshots, triggers selective range exports,
- * verifies SHA-256 + byte length before saving, and sends back VERIFIED_OK ACK.
+ * - Requests metadata-only timeline snapshots and selective range exports.
+ * - Writes incoming audio to a .tmp file and verifies BOTH byte count and SHA-256
+ *   before atomically renaming into LocalClipStore.
+ * - Supports 1-tap retry on interrupted transfer, remote bookmarks, and remote settings sync.
  */
 class PhoneSyncClient(
     private val context: Context,
@@ -44,13 +47,20 @@ class PhoneSyncClient(
     private val _syncStatus = MutableStateFlow("워치 연결 대기 중")
     val syncStatus: StateFlow<String> = _syncStatus.asStateFlow()
 
-    private var pendingManifest: TransferManifest? = null
+    private val _isTransferring = MutableStateFlow(false)
+    val isTransferring: StateFlow<Boolean> = _isTransferring.asStateFlow()
+
+    private val _lastFailedRequest = MutableStateFlow<ExportRequest?>(null)
+    val lastFailedRequest: StateFlow<ExportRequest?> = _lastFailedRequest.asStateFlow()
+
+    private val pendingManifests = mutableMapOf<String, TransferManifest>()
+    private val inFlightRequests = mutableMapOf<String, ExportRequest>()
 
     private val channelCallback = object : ChannelClient.ChannelCallback() {
         override fun onChannelOpened(channel: ChannelClient.Channel) {
             if (!channel.path.startsWith(DataLayerProtocol.PATH_EXPORT_CHANNEL)) return
             val requestId = channel.path.substringAfterLast("/")
-            val manifest = pendingManifest?.takeIf { it.requestId == requestId } ?: return
+            val manifest = synchronized(pendingManifests) { pendingManifests.remove(requestId) } ?: return
             val nodeId = channel.nodeId
             scope.launch { receiveAndVerifyStream(channel, nodeId, manifest) }
         }
@@ -88,34 +98,94 @@ class PhoneSyncClient(
     }
 
     fun requestSelectiveExport(startEpochMs: Long, endEpochMs: Long) {
+        val request = ExportRequest(
+            requestId = UUID.randomUUID().toString(),
+            startEpochMs = startEpochMs,
+            endEpochMs = endEpochMs
+        )
+        sendExportRequest(request)
+    }
+
+    fun retryLastExport() {
+        val failed = _lastFailedRequest.value ?: return
+        val retryRequest = failed.copy(requestId = UUID.randomUUID().toString())
+        _lastFailedRequest.value = null
+        sendExportRequest(retryRequest)
+    }
+
+    private fun sendExportRequest(request: ExportRequest) {
         scope.launch {
-            val node = nodeClient.connectedNodes.await().firstOrNull() ?: run {
-                _syncStatus.value = "워치 연결을 확인해 주세요"
-                return@launch
+            runCatching {
+                val node = nodeClient.connectedNodes.await().firstOrNull() ?: run {
+                    _lastFailedRequest.value = request
+                    _syncStatus.value = "워치 연결을 확인해 주세요"
+                    return@launch
+                }
+                synchronized(inFlightRequests) { inFlightRequests[request.requestId] = request }
+                _isTransferring.value = true
+                _lastFailedRequest.value = null
+                messageClient.sendMessage(
+                    node.id,
+                    DataLayerProtocol.PATH_REQUEST_EXPORT,
+                    DataLayerProtocol.json.encodeToString(request).toByteArray()
+                ).await()
+                _syncStatus.value = "선택 구간 추출 요청 중..."
+            }.onFailure {
+                _isTransferring.value = false
+                _lastFailedRequest.value = request
+                _syncStatus.value = "추출 요청 실패: ${it.message}"
             }
-            val request = ExportRequest(
-                requestId = UUID.randomUUID().toString(),
-                startEpochMs = startEpochMs,
-                endEpochMs = endEpochMs
-            )
-            messageClient.sendMessage(
-                node.id,
-                DataLayerProtocol.PATH_REQUEST_EXPORT,
-                DataLayerProtocol.json.encodeToString(request).toByteArray()
-            ).await()
-            _syncStatus.value = "선택 구간 추출 요청 중..."
         }
     }
 
     fun togglePin(segmentId: String, pinned: Boolean) {
         scope.launch {
-            val node = nodeClient.connectedNodes.await().firstOrNull() ?: return@launch
-            messageClient.sendMessage(
-                node.id,
-                DataLayerProtocol.PATH_TOGGLE_PIN,
-                "$segmentId|$pinned".toByteArray()
-            ).await()
-            requestIndexRefresh()
+            runCatching {
+                val node = nodeClient.connectedNodes.await().firstOrNull() ?: return@launch
+                messageClient.sendMessage(
+                    node.id,
+                    DataLayerProtocol.PATH_TOGGLE_PIN,
+                    "$segmentId|$pinned".toByteArray()
+                ).await()
+            }
+        }
+    }
+
+    fun addRemoteBookmark(label: String = "Bookmark") {
+        scope.launch {
+            runCatching {
+                val node = nodeClient.connectedNodes.await().firstOrNull() ?: run {
+                    _syncStatus.value = "연결된 워치 없음"
+                    return@launch
+                }
+                messageClient.sendMessage(
+                    node.id,
+                    DataLayerProtocol.PATH_REMOTE_BOOKMARK,
+                    label.take(60).toByteArray()
+                ).await()
+                _syncStatus.value = "워치에 북마크 추가됨"
+            }.onFailure {
+                _syncStatus.value = "북마크 전송 실패: ${it.message}"
+            }
+        }
+    }
+
+    fun updateWatchSettings(payload: SettingsUpdatePayload) {
+        scope.launch {
+            runCatching {
+                val node = nodeClient.connectedNodes.await().firstOrNull() ?: run {
+                    _syncStatus.value = "워치 연결 시 설정이 반영됩니다"
+                    return@launch
+                }
+                messageClient.sendMessage(
+                    node.id,
+                    DataLayerProtocol.PATH_UPDATE_SETTINGS,
+                    DataLayerProtocol.json.encodeToString(payload).toByteArray()
+                ).await()
+                _syncStatus.value = "워치 설정 동기화 요청됨"
+            }.onFailure {
+                _syncStatus.value = "설정 동기화 실패: ${it.message}"
+            }
         }
     }
 
@@ -132,10 +202,11 @@ class PhoneSyncClient(
             }
             DataLayerProtocol.PATH_EXPORT_MANIFEST -> {
                 runCatching {
-                    pendingManifest = DataLayerProtocol.json.decodeFromString<TransferManifest>(
+                    val manifest = DataLayerProtocol.json.decodeFromString<TransferManifest>(
                         event.data.decodeToString()
                     )
-                    _syncStatus.value = "오디오 수신 준비 중..."
+                    synchronized(pendingManifests) { pendingManifests[manifest.requestId] = manifest }
+                    _syncStatus.value = "오디오 수신 준비 중 (${formatBytes(manifest.sizeBytes)})..."
                 }
             }
         }
@@ -146,14 +217,18 @@ class PhoneSyncClient(
         nodeId: String,
         manifest: TransferManifest
     ) {
+        val tempFile = clipStore.tempFileFor(manifest.requestId)
         val targetFile = clipStore.targetFileFor(manifest.requestId)
+        val originalRequest = synchronized(inFlightRequests) { inFlightRequests.remove(manifest.requestId) }
+            ?: ExportRequest(manifest.requestId, manifest.startEpochMs, manifest.endEpochMs)
+
         try {
             val input = channelClient.getInputStream(channel).await()
-            targetFile.outputStream().buffered().use { out ->
+            tempFile.outputStream().buffered().use { out ->
                 input.use { src -> src.copyTo(out) }
             }
-            val receivedBytes = targetFile.length()
-            val receivedHash = Sha256.hashFile(targetFile)
+            val receivedBytes = tempFile.length()
+            val receivedHash = Sha256.hashFile(tempFile)
 
             val ackStatus = when {
                 receivedBytes != manifest.sizeBytes -> TransferAckStatus.SIZE_MISMATCH
@@ -162,20 +237,28 @@ class PhoneSyncClient(
             }
 
             if (ackStatus == TransferAckStatus.VERIFIED_OK) {
-                clipStore.saveImportedClip(
-                    ImportedClip(
-                        requestId = manifest.requestId,
-                        fileName = targetFile.name,
-                        startEpochMs = manifest.actualStartEpochMs,
-                        endEpochMs = manifest.actualEndEpochMs,
-                        sizeBytes = receivedBytes,
-                        sha256Hex = receivedHash,
-                        importedAtEpochMs = System.currentTimeMillis()
+                val committed = clipStore.commitTempFile(tempFile, targetFile)
+                if (committed) {
+                    clipStore.saveImportedClip(
+                        ImportedClip(
+                            requestId = manifest.requestId,
+                            fileName = targetFile.name,
+                            startEpochMs = manifest.actualStartEpochMs,
+                            endEpochMs = manifest.actualEndEpochMs,
+                            sizeBytes = receivedBytes,
+                            sha256Hex = receivedHash,
+                            importedAtEpochMs = System.currentTimeMillis()
+                        )
                     )
-                )
-                _syncStatus.value = "가져오기 완료 (SHA-256 검증 통과)"
+                    _lastFailedRequest.value = null
+                    _syncStatus.value = "가져오기 완료 (SHA-256 검증 통과)"
+                } else {
+                    _lastFailedRequest.value = originalRequest
+                    _syncStatus.value = "로컬 파일 저장 실패 — 재시도 가능"
+                }
             } else {
-                targetFile.delete()
+                tempFile.delete()
+                _lastFailedRequest.value = originalRequest
                 _syncStatus.value = "검증 실패 ($ackStatus) — 워치 원본 보존됨"
             }
 
@@ -191,7 +274,8 @@ class PhoneSyncClient(
                 DataLayerProtocol.json.encodeToString(ack).toByteArray()
             ).await()
         } catch (e: Exception) {
-            targetFile.delete()
+            tempFile.delete()
+            _lastFailedRequest.value = originalRequest
             _syncStatus.value = "전송 중단 — 워치 원본 보존됨"
             val ack = TransferAck(
                 requestId = manifest.requestId,
@@ -207,6 +291,13 @@ class PhoneSyncClient(
                     DataLayerProtocol.json.encodeToString(ack).toByteArray()
                 ).await()
             }
+        } finally {
+            _isTransferring.value = false
         }
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        val mb = bytes / (1024.0 * 1024.0)
+        return if (mb >= 1.0) String.format("%.1f MB", mb) else "${bytes / 1024} KB"
     }
 }
