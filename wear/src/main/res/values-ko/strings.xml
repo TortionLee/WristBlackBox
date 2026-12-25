@@ -5,14 +5,17 @@
     <string name="notif_recording_title">워치에서 녹음 중</string>
     <string name="notif_recording_text">워치 내부 순환 버퍼에만 저장됩니다. 언제든 중지할 수 있습니다.</string>
     <string name="action_stop">중지</string>
-    <string name="action_start">시작</string>
+    <string name="action_start">녹음 시작</string>
     <string name="action_bookmark">북마크</string>
-    <string name="bookmark_saved">저장됨!</string>
+    <string name="bookmark_saved">저장됨</string>
     <string name="status_idle">대기 중</string>
     <string name="status_recording">녹음 중</string>
     <string name="consent_title">로컬 녹음 안내</string>
-    <string name="consent_body">음성은 워치 내부에만 순환 보관되며 선택한 구간만 폰으로 옮깁니다. 통신비밀보호법 등 관련 법령을 준수해 사용하세요.</string>
+    <string name="consent_body">음성은 워치 내부에만 순환 보관되며 선택한 구간만 폰으로 옮깁니다. 관련 녹음 법령을 준수해 사용하세요.</string>
     <string name="consent_accept">동의 및 시작</string>
     <string name="perm_rationale">투명한 단독 녹음과 상태 표시를 위해 마이크 및 알림 권한이 필요합니다.</string>
     <string name="perm_grant">권한 허용</string>
+    <string name="meta_retention_days">%1$d일</string>
+    <string name="meta_segments">%1$d개</string>
+    <string name="low_battery_badge">배터리 부족</string>
 </resources>

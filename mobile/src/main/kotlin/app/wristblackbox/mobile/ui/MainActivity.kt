@@ -6,24 +6,38 @@ import android.media.MediaPlayer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -41,10 +55,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.wristblackbox.core.billing.EntitlementManager
 import app.wristblackbox.core.model.AudioSegment
 import app.wristblackbox.core.model.Bookmark
@@ -113,30 +132,53 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     Scaffold(
+                        containerColor = AppColors.Background,
                         bottomBar = {
-                            NavigationBar {
+                            NavigationBar(containerColor = AppColors.Surface) {
                                 NavigationBarItem(
                                     selected = selectedTab == 0,
                                     onClick = { selectedTab = 0 },
-                                    icon = { Text("●") },
-                                    label = { Text(stringResource(R.string.tab_timeline)) }
+                                    icon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_timeline),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    },
+                                    label = { Text(stringResource(R.string.tab_timeline)) },
+                                    colors = navItemColors()
                                 )
                                 NavigationBarItem(
                                     selected = selectedTab == 1,
                                     onClick = { selectedTab = 1 },
-                                    icon = { Text("♪") },
-                                    label = { Text(stringResource(R.string.tab_clips)) }
+                                    icon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_library),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    },
+                                    label = { Text(stringResource(R.string.tab_clips)) },
+                                    colors = navItemColors()
                                 )
                                 NavigationBarItem(
                                     selected = selectedTab == 2,
                                     onClick = { selectedTab = 2 },
-                                    icon = { Text("⚙") },
-                                    label = { Text(stringResource(R.string.tab_settings)) }
+                                    icon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_settings),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    },
+                                    label = { Text(stringResource(R.string.tab_settings)) },
+                                    colors = navItemColors()
                                 )
                             }
                         }
                     ) { innerPadding ->
                         Surface(
+                            color = AppColors.Background,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(innerPadding)
@@ -150,7 +192,7 @@ class MainActivity : ComponentActivity() {
                                     entitlement = entitlement,
                                     onRefresh = { app.syncClient.requestIndexRefresh() },
                                     onRetryExport = { app.syncClient.retryLastExport() },
-                                    onAddBookmark = { app.syncClient.addRemoteBookmark() },
+                                    onAddBookmark = { app.syncClient.addRemoteBookmark("중요 지점") },
                                     onExportRange = { startMs, endMs ->
                                         val durationMs = (endMs - startMs).coerceAtLeast(0L)
                                         if (EntitlementManager.canExportDuration(durationMs, entitlement)) {
@@ -212,43 +254,108 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun navItemColors() = NavigationBarItemDefaults.colors(
+    selectedIconColor = AppColors.Primary,
+    selectedTextColor = AppColors.Primary,
+    unselectedIconColor = AppColors.TextSecondary,
+    unselectedTextColor = AppColors.TextSecondary,
+    indicatorColor = AppColors.Primary.copy(alpha = 0.16f)
+)
+
+@Composable
 private fun MobileConsentScreen(onAccept: () -> Unit) {
-    Surface(modifier = Modifier.fillMaxSize()) {
+    Surface(color = AppColors.Background, modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(24.dp),
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .background(AppColors.Primary.copy(alpha = 0.16f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_shield),
+                    contentDescription = null,
+                    tint = AppColors.Primary,
+                    modifier = Modifier.size(38.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "Wrist BlackBox",
+                text = "리스트 블랙박스",
                 style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold
+                color = AppColors.TextPrimary
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "로컬 우선(Local-First) 녹음 및 법적 고지",
+                text = stringResource(R.string.consent_title),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+                color = AppColors.Primary
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "• 본 앱은 클라우드 서버로 음성을 자동 전송하지 않습니다.\n" +
-                    "• 워치에서 녹음된 파일은 지정 기간(1/3/7일) 동안 워치 내부에만 순환 보관됩니다.\n" +
-                    "• 사용자가 선택한 구간의 원음만 SHA-256 무결성 검증 후 폰으로 가져옵니다.\n" +
-                    "• 대한민국 통신비밀보호법 제14조 등 거주 지역의 녹음·동의 법령을 반드시 준수해 사용하세요.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AppColors.Border, RoundedCornerShape(16.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ConsentBullet(R.drawable.ic_lock, "외부 클라우드·광고·분석 서버로 음성을 보내지 않습니다.")
+                    ConsentBullet(R.drawable.ic_watch, "녹음은 워치 내부 순환 버퍼(1·3·7일)에만 안전하게 저장됩니다.")
+                    ConsentBullet(R.drawable.ic_verified, "선택한 구간만 원본 훼손 여부 검증 후 폰으로 가져옵니다.")
+                    ConsentBullet(R.drawable.ic_warning, "통신비밀보호법 등 거주 지역의 녹음·동의 법령을 꼭 준수하세요.")
+                }
+            }
             Spacer(modifier = Modifier.height(24.dp))
             Button(
                 onClick = onAccept,
-                modifier = Modifier.fillMaxWidth()
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
             ) {
-                Text("내용을 확인했으며 동의하고 시작합니다")
+                Icon(
+                    painter = painterResource(R.drawable.ic_check),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.consent_cta),
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun ConsentBullet(iconRes: Int, text: String) {
+    Row(verticalAlignment = Alignment.Top) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = AppColors.Emerald,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = AppColors.TextPrimary
+        )
     }
 }
 
@@ -265,7 +372,8 @@ private fun TimelineTab(
     onExportRange: (Long, Long) -> Unit,
     onTogglePin: (AudioSegment) -> Unit
 ) {
-    val timeFmt = remember { SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()) }
+    val timeFmt = remember { SimpleDateFormat("M월 d일 HH:mm", Locale.KOREA) }
+    val shortTimeFmt = remember { SimpleDateFormat("HH:mm", Locale.KOREA) }
     var rangeStartSeg by remember { mutableStateOf<AudioSegment?>(null) }
 
     val timelineEntries = remember(snapshot) {
@@ -283,12 +391,16 @@ private fun TimelineTab(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AppColors.Border, RoundedCornerShape(16.dp))
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
@@ -296,52 +408,107 @@ private fun TimelineTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (snapshot?.isRecording == true) "워치 녹음 중" else "대기 중",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (snapshot?.isRecording == true) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                }
-                            )
-                            Text(
-                                text = syncStatus,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (snapshot?.isRecording == true) {
-                                TextButton(onClick = onAddBookmark) {
-                                    Text("북마크")
-                                }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            val isRec = snapshot?.isRecording == true
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(
+                                        (if (isRec) AppColors.RecordRed else AppColors.Primary).copy(alpha = 0.16f),
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(if (isRec) R.drawable.ic_mic else R.drawable.ic_watch),
+                                    contentDescription = null,
+                                    tint = if (isRec) AppColors.RecordRed else AppColors.Primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
-                            OutlinedButton(onClick = onRefresh) {
-                                Text(stringResource(R.string.sync_refresh))
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = if (isRec) "워치 녹음 중" else "워치 대기 중",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (isRec) AppColors.RecordRed else AppColors.TextPrimary
+                                )
+                                Text(
+                                    text = syncStatus,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AppColors.TextSecondary
+                                )
                             }
                         }
-                    }
-                    if (isTransferring) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    if (hasFailedExport && !isTransferring) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(onClick = onRetryExport, modifier = Modifier.fillMaxWidth()) {
-                            Text("중단된 구간 전송 재시도")
+                        IconButton(onClick = onRefresh) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_refresh),
+                                contentDescription = stringResource(R.string.sync_refresh),
+                                tint = AppColors.Primary
+                            )
                         }
                     }
+
                     snapshot?.let { s ->
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         val freeMb = s.freeStorageBytes / (1024L * 1024L)
-                        Text(
-                            text = "배터리 ${s.batteryPercent}% · 여유 ${freeMb}MB · 보관 ${s.retentionDays}일 · 북마크 ${s.bookmarks.size}개 · 누락 ${s.gaps.size}건",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            InfoChip(R.drawable.ic_battery, "${s.batteryPercent}%", if (s.batteryPercent <= s.batteryGuardPercent + 10) AppColors.Amber else AppColors.Emerald)
+                            InfoChip(R.drawable.ic_storage, if (freeMb >= 1024L) String.format(Locale.KOREA, "%.1fGB 여유", freeMb / 1024.0) else "${freeMb}MB 여유", AppColors.TextSecondary)
+                            InfoChip(R.drawable.ic_history, "${s.retentionDays}일 보관", AppColors.TextSecondary)
+                        }
+                        if (s.isRecording) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onAddBookmark,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_bookmark),
+                                    contentDescription = null,
+                                    tint = AppColors.Emerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("현재 시점에 북마크 추가")
+                            }
+                        }
+                    }
+
+                    if (isTransferring) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            color = AppColors.Primary,
+                            trackColor = AppColors.SurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(4.dp))
                         )
+                    }
+
+                    if (hasFailedExport && !isTransferring) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onRetryExport,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_retry),
+                                contentDescription = null,
+                                tint = AppColors.Amber,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.retry_transfer), color = AppColors.Amber)
+                        }
                     }
                 }
             }
@@ -350,22 +517,40 @@ private fun TimelineTab(
         rangeStartSeg?.let { startSeg ->
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    colors = CardDefaults.cardColors(containerColor = AppColors.Primary.copy(alpha = 0.14f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, AppColors.Primary.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "범위 시작: ${timeFmt.format(Date(startSeg.startEpochMs))} (끝 세그먼트 선택)",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = { rangeStartSeg = null }) {
-                            Text("취소")
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_range),
+                                contentDescription = null,
+                                tint = AppColors.Primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.range_banner, shortTimeFmt.format(Date(startSeg.startEpochMs))),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppColors.TextPrimary
+                            )
+                        }
+                        IconButton(onClick = { rangeStartSeg = null }, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = stringResource(R.string.cancel),
+                                tint = AppColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -374,11 +559,9 @@ private fun TimelineTab(
 
         if (timelineEntries.isEmpty()) {
             item {
-                Text(
-                    text = "표시할 워치 세그먼트 메타데이터가 없습니다.\n갤럭시 워치에서 녹음을 시작한 뒤 새로고침을 눌러 주세요.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 24.dp)
+                EmptyState(
+                    iconRes = R.drawable.ic_watch,
+                    message = stringResource(R.string.empty_timeline)
                 )
             }
         } else {
@@ -395,47 +578,62 @@ private fun TimelineTab(
                 when (entry) {
                     is TimelineEntry.GapEntry -> {
                         val gap = entry.gap
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = "녹음 공백 · ${gapLabelKo(gap.reason)}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    fontWeight = FontWeight.SemiBold
+                        AccentTimelineCard(accentColor = AppColors.Amber) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_warning),
+                                    contentDescription = null,
+                                    tint = AppColors.Amber,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Text(
-                                    text = "${timeFmt.format(Date(gap.startEpochMs))} ~ ${timeFmt.format(Date(gap.endEpochMs))}" +
-                                        if (gap.note.isNotBlank()) " · ${gap.note}" else "",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = "녹음 공백 · ${gapLabelKo(gap.reason)}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = AppColors.Amber
+                                    )
+                                    Text(
+                                        text = "${timeFmt.format(Date(gap.startEpochMs))} ~ ${shortTimeFmt.format(Date(gap.endEpochMs))}",
+                                        style = TextStyle(
+                                            fontSize = 12.sp,
+                                            color = AppColors.TextSecondary,
+                                            fontFeatureSettings = "tnum"
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
                     is TimelineEntry.BookmarkEntry -> {
                         val bm = entry.bookmark
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                        ) {
+                        AccentTimelineCard(accentColor = AppColors.Emerald) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "★ ${bm.label}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_bookmark),
+                                        contentDescription = null,
+                                        tint = AppColors.Emerald,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = localizeBookmarkLabel(bm.label),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = AppColors.Emerald
+                                    )
+                                }
                                 Text(
                                     text = timeFmt.format(Date(bm.timestampEpochMs)),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    style = TextStyle(
+                                        fontSize = 12.sp,
+                                        color = AppColors.TextSecondary,
+                                        fontFeatureSettings = "tnum"
+                                    )
                                 )
                             }
                         }
@@ -443,58 +641,89 @@ private fun TimelineTab(
                     is TimelineEntry.SegmentEntry -> {
                         val seg = entry.segment
                         val isRangeStart = rangeStartSeg?.id == seg.id
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    text = "${timeFmt.format(Date(seg.startEpochMs))} ~ ${timeFmt.format(Date(seg.endEpochMs))}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                val sizeMb = seg.sizeBytes / (1024.0 * 1024.0)
-                                Text(
-                                    text = String.format(
-                                        Locale.getDefault(),
-                                        "%.1f MB · %d kbps%s",
-                                        sizeMb,
-                                        seg.bitrateBps / 1000,
-                                        if (seg.pinned) " · 고정됨(삭제 보호)" else ""
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = {
-                                            val start = rangeStartSeg
-                                            if (start == null) {
-                                                onExportRange(seg.startEpochMs, seg.endEpochMs)
-                                            } else {
-                                                val sMs = minOf(start.startEpochMs, seg.startEpochMs)
-                                                val eMs = maxOf(start.endEpochMs, seg.endEpochMs)
-                                                rangeStartSeg = null
-                                                onExportRange(sMs, eMs)
-                                            }
-                                        },
-                                        enabled = !isTransferring
-                                    ) {
-                                        Text(if (rangeStartSeg == null) "가져오기" else "이 범위 추출")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { rangeStartSeg = if (isRangeStart) null else seg }
-                                    ) {
-                                        Text(if (isRangeStart) "시작 해제" else "범위 시작")
-                                    }
-                                    TextButton(onClick = { onTogglePin(seg) }) {
+                        val accent = if (seg.pinned) AppColors.Emerald else AppColors.Primary
+                        AccentTimelineCard(accentColor = accent) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        painter = painterResource(if (seg.pinned) R.drawable.ic_pin else R.drawable.ic_mic),
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column {
                                         Text(
-                                            if (seg.pinned) "해제"
-                                            else if (entitlement.isProUnlocked) "고정"
-                                            else "고정(Pro)"
+                                            text = "${timeFmt.format(Date(seg.startEpochMs))} ~ ${shortTimeFmt.format(Date(seg.endEpochMs))}",
+                                            style = TextStyle(
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = AppColors.TextPrimary,
+                                                fontFeatureSettings = "tnum"
+                                            )
+                                        )
+                                        val durationMin = (seg.durationMs / 60_000L).coerceAtLeast(1L)
+                                        val sizeMb = seg.sizeBytes / (1024.0 * 1024.0)
+                                        Text(
+                                            text = String.format(
+                                                Locale.KOREA,
+                                                "약 %d분 · %.1f MB%s",
+                                                durationMin,
+                                                sizeMb,
+                                                if (seg.pinned) " · 삭제 보호됨" else ""
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = AppColors.TextSecondary
                                         )
                                     }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val start = rangeStartSeg
+                                        if (start == null) {
+                                            onExportRange(seg.startEpochMs, seg.endEpochMs)
+                                        } else {
+                                            val sMs = minOf(start.startEpochMs, seg.startEpochMs)
+                                            val eMs = maxOf(start.endEpochMs, seg.endEpochMs)
+                                            rangeStartSeg = null
+                                            onExportRange(sMs, eMs)
+                                        }
+                                    },
+                                    enabled = !isTransferring,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_download),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (rangeStartSeg == null) "가져오기" else "이 범위 추출")
+                                }
+                                OutlinedButton(
+                                    onClick = { rangeStartSeg = if (isRangeStart) null else seg },
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(if (isRangeStart) "시작 해제" else "범위 시작")
+                                }
+                                IconButton(onClick = { onTogglePin(seg) }) {
+                                    Icon(
+                                        painter = painterResource(if (seg.pinned || entitlement.isProUnlocked) R.drawable.ic_pin else R.drawable.ic_lock),
+                                        contentDescription = if (seg.pinned) "고정 해제" else "고정",
+                                        tint = if (seg.pinned) AppColors.Emerald else AppColors.TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                             }
                         }
@@ -506,13 +735,99 @@ private fun TimelineTab(
 }
 
 @Composable
+private fun AccentTimelineCard(accentColor: Color, content: @Composable () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, AppColors.Border, RoundedCornerShape(14.dp))
+    ) {
+        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(accentColor)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(14.dp)
+            ) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoChip(iconRes: Int, text: String, tint: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .background(AppColors.SurfaceVariant, RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(13.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = text,
+            style = TextStyle(
+                fontSize = 12.sp,
+                color = tint,
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum"
+            )
+        )
+    }
+}
+
+@Composable
+private fun EmptyState(iconRes: Int, message: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 56.dp, horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .background(AppColors.SurfaceVariant, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = AppColors.TextSecondary,
+                modifier = Modifier.size(30.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = AppColors.TextSecondary,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
 private fun ImportedClipsTab(
     clips: List<ImportedClip>,
     resolveFile: (ImportedClip) -> File,
     onShare: (ImportedClip) -> Unit,
     onDelete: (ImportedClip) -> Unit
 ) {
-    val timeFmt = remember { SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()) }
+    val timeFmt = remember { SimpleDateFormat("M월 d일 HH:mm", Locale.KOREA) }
+    val shortTimeFmt = remember { SimpleDateFormat("HH:mm", Locale.KOREA) }
     var playingClipId by remember { mutableStateOf<String?>(null) }
     var isPaused by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
@@ -536,53 +851,87 @@ private fun ImportedClipsTab(
     LaunchedEffect(playingClipId, isPaused) {
         while (playingClipId != null && !isPaused && player != null) {
             currentPositionMs = runCatching { player?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
-            delay(400L)
+            delay(350L)
         }
     }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (clips.isEmpty()) {
             item {
-                Text(
-                    text = "가져온 오디오 클립이 아직 없습니다.\n타임라인에서 필요한 구간만 선택해 가져오세요.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                EmptyState(
+                    iconRes = R.drawable.ic_library,
+                    message = stringResource(R.string.empty_clips)
                 )
             }
         } else {
             items(clips, key = { it.requestId }) { clip ->
                 val isActive = playingClipId == clip.requestId
+                var showDetails by remember { mutableStateOf(false) }
+
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, if (isActive) AppColors.Primary else AppColors.Border, RoundedCornerShape(16.dp))
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "${timeFmt.format(Date(clip.startEpochMs))} ~ ${timeFmt.format(Date(clip.endEpochMs))}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "SHA-256 검증 완료 · ${clip.sha256Hex.take(12)}...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        if (isActive && totalDurationMs > 0L) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            val progress = (currentPositionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
-                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = "${formatMs(currentPositionMs)} / ${formatMs(totalDurationMs)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "${timeFmt.format(Date(clip.startEpochMs))} ~ ${shortTimeFmt.format(Date(clip.endEpochMs))}",
+                                style = TextStyle(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AppColors.TextPrimary,
+                                    fontFeatureSettings = "tnum"
+                                )
                             )
+                            InfoChip(R.drawable.ic_verified, stringResource(R.string.verified_badge), AppColors.Emerald)
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                        if (isActive && totalDurationMs > 0L) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            val progress = (currentPositionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                color = AppColors.Primary,
+                                trackColor = AppColors.SurfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = formatMs(currentPositionMs),
+                                    style = TextStyle(fontSize = 12.sp, color = AppColors.TextSecondary, fontFeatureSettings = "tnum")
+                                )
+                                Text(
+                                    text = formatMs(totalDurationMs),
+                                    style = TextStyle(fontSize = 12.sp, color = AppColors.TextSecondary, fontFeatureSettings = "tnum")
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Button(
                                 onClick = {
                                     if (isActive) {
@@ -612,20 +961,79 @@ private fun ImportedClipsTab(
                                             }
                                         }
                                     }
-                                }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary)
                             ) {
+                                Icon(
+                                    painter = painterResource(if (isActive && !isPaused) R.drawable.ic_pause else R.drawable.ic_play),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(if (isActive && !isPaused) "일시정지" else "재생")
                             }
                             if (isActive) {
-                                OutlinedButton(onClick = { releasePlayer() }) { Text("정지") }
+                                OutlinedButton(
+                                    onClick = { releasePlayer() },
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_stop),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
-                            OutlinedButton(onClick = { onShare(clip) }) { Text("공유") }
-                            TextButton(
+                            Spacer(modifier = Modifier.weight(1f))
+                            IconButton(onClick = { onShare(clip) }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_share),
+                                    contentDescription = "공유",
+                                    tint = AppColors.TextPrimary
+                                )
+                            }
+                            IconButton(
                                 onClick = {
                                     if (isActive) releasePlayer()
                                     onDelete(clip)
                                 }
-                            ) { Text("삭제") }
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_delete),
+                                    contentDescription = "삭제",
+                                    tint = AppColors.RecordRed
+                                )
+                            }
+                        }
+
+                        TextButton(
+                            onClick = { showDetails = !showDetails },
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Text(
+                                text = stringResource(if (showDetails) R.string.tech_details_hide else R.string.tech_details_show),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppColors.TextSecondary
+                            )
+                        }
+
+                        if (showDetails) {
+                            val sizeMb = clip.sizeBytes / (1024.0 * 1024.0)
+                            Text(
+                                text = String.format(
+                                    Locale.KOREA,
+                                    "파일 크기: %.2f MB\n무결성 지문: %s…",
+                                    sizeMb,
+                                    clip.sha256Hex.take(16)
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppColors.TextSecondary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(AppColors.SurfaceVariant, RoundedCornerShape(8.dp))
+                                    .padding(10.dp)
+                            )
                         }
                     }
                 }
@@ -645,57 +1053,85 @@ private fun SettingsAndProTab(
     onPurchasePro: () -> Unit,
     onRestore: () -> Unit
 ) {
-    val context = LocalContext.current
     val currentRetention = snapshot?.retentionDays ?: 1
     val currentBatteryGuard = snapshot?.batteryGuardPercent ?: 15
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (entitlement.isProUnlocked) AppColors.Emerald else AppColors.Primary,
+                        RoundedCornerShape(16.dp)
+                    )
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = stringResource(R.string.pro_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (entitlement.isProUnlocked) {
-                            "활성화됨 · 3일/7일 보관, 구간 무제한 추출, 삭제 보호 핀, 배터리 보호 임계값 사용 가능"
-                        } else {
-                            "일회성 구매 ($formattedPrice) · 구독 없음\n• 3일 / 7일 순환 보관 확장\n• 15분 초과 연속 구간 병합 추출\n• 중요 세그먼트 고정(자동 삭제 보호)\n• 배터리 보호 임계값 설정 & 북마크 무제한"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.pro_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = AppColors.TextPrimary
+                        )
+                        InfoChip(
+                            iconRes = if (entitlement.isProUnlocked) R.drawable.ic_verified else R.drawable.ic_shield,
+                            text = if (entitlement.isProUnlocked) "사용 중" else "$formattedPrice · 1회",
+                            tint = if (entitlement.isProUnlocked) AppColors.Emerald else AppColors.Primary
+                        )
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.pro_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ProFeatureRow("워치 순환 보관 기간 3일·7일로 확장")
+                        ProFeatureRow("15분 초과 연속 구간 제한 없이 병합 추출")
+                        ProFeatureRow("중요 구간 고정으로 자동 삭제 완벽 보호")
+                        ProFeatureRow("워치 배터리 보호 자동 중지 기준 직접 설정")
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = billingStatus,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
+                        color = AppColors.Primary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(AppColors.SurfaceVariant, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     if (!entitlement.isProUnlocked) {
                         Button(
                             onClick = onPurchasePro,
-                            modifier = Modifier.fillMaxWidth()
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
                         ) {
-                            Text("Pro 잠금 해제 ($formattedPrice)")
+                            Text(stringResource(R.string.pro_cta, formattedPrice))
                         }
                     }
                     TextButton(
                         onClick = onRestore,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(stringResource(R.string.pro_restore))
+                        Text(stringResource(R.string.pro_restore), color = AppColors.TextSecondary)
                     }
                 }
             }
@@ -703,24 +1139,39 @@ private fun SettingsAndProTab(
 
         item {
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AppColors.Border, RoundedCornerShape(16.dp))
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "워치 순환 보관 기간",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_history),
+                            contentDescription = null,
+                            tint = AppColors.Primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "워치 순환 보관 기간",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = AppColors.TextPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RetentionDays.entries.forEach { option ->
                             val allowed = EntitlementManager.canUseRetention(option, entitlement)
                             FilterChip(
                                 selected = currentRetention == option.days,
                                 onClick = { if (allowed) onSelectRetention(option) else onPurchasePro() },
-                                label = {
-                                    Text(if (allowed) "${option.days}일" else "${option.days}일(Pro)")
-                                }
+                                label = { Text(if (allowed) "${option.days}일" else "${option.days}일 · Pro") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AppColors.Primary.copy(alpha = 0.22f),
+                                    selectedLabelColor = AppColors.Primary
+                                )
                             )
                         }
                     }
@@ -730,30 +1181,48 @@ private fun SettingsAndProTab(
 
         item {
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AppColors.Border, RoundedCornerShape(16.dp))
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "워치 배터리 보호 자동 중지 임계값",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_battery),
+                            contentDescription = null,
+                            tint = AppColors.Emerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "워치 배터리 보호 자동 중지 기준",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = AppColors.TextPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                     val proAllowed = EntitlementManager.canConfigureBatteryGuard(entitlement)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(10, 15, 20, 30).forEach { pct ->
                             FilterChip(
                                 selected = currentBatteryGuard == pct,
                                 onClick = { if (proAllowed) onSelectBatteryGuard(pct) else onPurchasePro() },
-                                label = { Text("${pct}%") }
+                                label = { Text("${pct}%") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AppColors.Emerald.copy(alpha = 0.22f),
+                                    selectedLabelColor = AppColors.Emerald
+                                )
                             )
                         }
                     }
                     if (!proAllowed) {
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "기본 15% · 사용자 지정은 Pro 잠금 해제 후 가능합니다.",
+                            text = "기본 15% · 직접 변경하려면 Pro가 필요합니다.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = AppColors.TextSecondary
                         )
                     }
                 }
@@ -761,28 +1230,66 @@ private fun SettingsAndProTab(
         }
 
         item {
-            Text(
-                text = "프라이버시 보장: 외부 클라우드·분석·광고 SDK 0개 · ${context.packageName}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_shield),
+                    contentDescription = null,
+                    tint = AppColors.Emerald,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "외부 서버·광고·추적 도구 없음 · 100% 기기 내 보관",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppColors.TextSecondary
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun ProFeatureRow(text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            painter = painterResource(R.drawable.ic_check),
+            contentDescription = null,
+            tint = AppColors.Emerald,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = AppColors.TextPrimary
+        )
     }
 }
 
 private fun gapLabelKo(reason: GapReason): String = when (reason) {
     GapReason.PHONE_CALL_INTERRUPTION -> "통화 중단"
     GapReason.PERMISSION_REVOKED -> "권한 해제"
-    GapReason.BATTERY_GUARD_STOPPED -> "배터리 보호 중지"
+    GapReason.BATTERY_GUARD_STOPPED -> "배터리 보호 일시중지"
     GapReason.STORAGE_LIMIT_EMERGENCY_STOP -> "저장공간 부족 중지"
-    GapReason.AUDIO_FOCUS_LOST -> "오디오 포커스 손실"
-    GapReason.SERVICE_RESTARTED -> "서비스 재시작 복구"
+    GapReason.AUDIO_FOCUS_LOST -> "통화·다른 앱 중단"
+    GapReason.SERVICE_RESTARTED -> "앱 재시작 복구"
     GapReason.USER_PAUSED -> "사용자 일시정지"
+}
+
+private fun localizeBookmarkLabel(raw: String): String = when {
+    raw.equals("Bookmark", ignoreCase = true) || raw.isBlank() -> "북마크"
+    else -> raw
 }
 
 private fun formatMs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
     val min = totalSec / 60L
     val sec = totalSec % 60L
-    return String.format(Locale.getDefault(), "%02d:%02d", min, sec)
+    return String.format(Locale.KOREA, "%02d:%02d", min, sec)
 }

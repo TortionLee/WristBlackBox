@@ -9,16 +9,28 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,11 +41,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -44,6 +59,7 @@ import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
@@ -53,10 +69,20 @@ import app.wristblackbox.wear.recording.RecordingService
 import kotlinx.coroutines.delay
 import java.util.Locale
 
+private val WatchOledBlack = Color(0xFF000000)
+private val WatchCardBg = Color(0xFF161B24)
+private val WatchRecordRed = Color(0xFFF43F5E)
+private val WatchPrimaryBlue = Color(0xFF5B8DEF)
+private val WatchEmerald = Color(0xFF22C55E)
+private val WatchAmber = Color(0xFFF59E0B)
+private val WatchTextPrimary = Color(0xFFF8FAFC)
+private val WatchTextSecondary = Color(0xFF94A3B8)
+
 /**
- * Wear OS Compose UI compliant with WO-V14 (12sp+ essential text), WO-V16 (192dp round safe),
- * and minimum 48x48dp touch targets. Includes live elapsed timer, bookmark haptic confirmation,
- * free storage display, and low-battery guard warning.
+ * v1.3 OLED-optimized Wear OS UI:
+ * - Pulsing circular hero button with mic/stop vector icon.
+ * - Large tabular elapsed recording timer.
+ * - Icon-paired battery, storage, and retention badges with 100% localized labels.
  */
 class WearMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,7 +122,7 @@ class WearMainActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF0F1115))
+                        .background(WatchOledBlack)
                 ) {
                     TimeText()
                     when {
@@ -109,7 +135,6 @@ class WearMainActivity : ComponentActivity() {
                         }
                         else -> ControlScreen(
                             isRecording = snapshot.isRecording,
-                            segmentCount = snapshot.segments.size,
                             retentionDays = snapshot.retentionDays,
                             batteryPercent = snapshot.batteryPercent,
                             batteryGuardPercent = snapshot.batteryGuardPercent,
@@ -148,11 +173,26 @@ private fun ConsentScreen(onAccept: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(WatchPrimaryBlue.copy(alpha = 0.2f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_shield),
+                    contentDescription = null,
+                    tint = WatchPrimaryBlue,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        item {
             Text(
                 text = stringResource(R.string.consent_title),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFFF59E0B),
+                color = WatchTextPrimary,
                 textAlign = TextAlign.Center
             )
         }
@@ -160,17 +200,26 @@ private fun ConsentScreen(onAccept: () -> Unit) {
             Text(
                 text = stringResource(R.string.consent_body),
                 fontSize = 12.sp,
-                color = Color(0xFFE5E7EB),
+                lineHeight = 16.sp,
+                color = WatchTextSecondary,
                 textAlign = TextAlign.Center
             )
         }
         item {
             Chip(
                 onClick = onAccept,
-                label = { Text(stringResource(R.string.consent_accept), fontSize = 12.sp) },
+                label = {
+                    Text(
+                        text = stringResource(R.string.consent_accept),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
                 colors = ChipDefaults.primaryChipColors(
-                    backgroundColor = Color(0xFFF59E0B),
-                    contentColor = Color(0xFF0F1115)
+                    backgroundColor = WatchPrimaryBlue,
+                    contentColor = WatchOledBlack
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -187,20 +236,41 @@ private fun PermissionScreen(onGrant: () -> Unit) {
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        item {
+            Icon(
+                painter = painterResource(R.drawable.ic_mic),
+                contentDescription = null,
+                tint = WatchAmber,
+                modifier = Modifier.size(32.dp)
+            )
+        }
         item {
             Text(
                 text = stringResource(R.string.perm_rationale),
                 fontSize = 12.sp,
-                color = Color(0xFFE5E7EB),
+                lineHeight = 16.sp,
+                color = WatchTextPrimary,
                 textAlign = TextAlign.Center
             )
         }
         item {
             Chip(
                 onClick = onGrant,
-                label = { Text(stringResource(R.string.perm_grant), fontSize = 12.sp) },
+                label = {
+                    Text(
+                        text = stringResource(R.string.perm_grant),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                colors = ChipDefaults.primaryChipColors(
+                    backgroundColor = WatchPrimaryBlue,
+                    contentColor = WatchOledBlack
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .sizeIn(minHeight = 48.dp)
@@ -212,7 +282,6 @@ private fun PermissionScreen(onGrant: () -> Unit) {
 @Composable
 private fun ControlScreen(
     isRecording: Boolean,
-    segmentCount: Int,
     retentionDays: Int,
     batteryPercent: Int,
     batteryGuardPercent: Int,
@@ -244,6 +313,17 @@ private fun ControlScreen(
         }
     }
 
+    val pulseTransition = rememberInfiniteTransition(label = "recordPulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (isRecording) 1.18f else 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseScale"
+    )
+
     val batteryWarning = batteryPercent <= batteryGuardPercent + 10
     val freeMb = freeStorageBytes / (1024L * 1024L)
     val storageText = if (freeMb >= 1024L) {
@@ -255,39 +335,58 @@ private fun ControlScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 20.dp),
+            .padding(horizontal = 12.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Text(
             text = if (isRecording) {
-                "${stringResource(R.string.status_recording)} · ${formatElapsed(elapsedSec)}"
+                formatElapsed(elapsedSec)
             } else {
                 stringResource(R.string.status_idle)
             },
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (isRecording) Color(0xFFEF4444) else Color(0xFF9CA3AF)
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Button(
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onToggleRecord()
-            },
-            colors = ButtonDefaults.buttonColors(
-                backgroundColor = if (isRecording) Color(0xFFEF4444) else Color(0xFFF59E0B),
-                contentColor = if (isRecording) Color.White else Color(0xFF0F1115)
-            ),
-            modifier = Modifier.sizeIn(minWidth = 64.dp, minHeight = 64.dp)
-        ) {
-            Text(
-                text = if (isRecording) stringResource(R.string.action_stop) else stringResource(R.string.action_start),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold
+            style = TextStyle(
+                fontSize = if (isRecording) 18.sp else 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (isRecording) WatchRecordRed else WatchTextSecondary,
+                fontFeatureSettings = "tnum"
             )
-        }
+        )
+
         Spacer(modifier = Modifier.height(6.dp))
+
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(80.dp)) {
+            if (isRecording) {
+                Box(
+                    modifier = Modifier
+                        .size(70.dp)
+                        .scale(pulseScale)
+                        .background(WatchRecordRed.copy(alpha = 0.22f), CircleShape)
+                        .border(1.5.dp, WatchRecordRed.copy(alpha = 0.55f), CircleShape)
+                )
+            }
+            Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onToggleRecord()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    backgroundColor = if (isRecording) WatchRecordRed else WatchPrimaryBlue,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.size(64.dp)
+            ) {
+                Icon(
+                    painter = painterResource(if (isRecording) R.drawable.ic_stop else R.drawable.ic_mic),
+                    contentDescription = stringResource(if (isRecording) R.string.action_stop else R.string.action_start),
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
         if (isRecording) {
             Chip(
                 onClick = {
@@ -295,37 +394,74 @@ private fun ControlScreen(
                     onBookmark()
                     bookmarkSaved = true
                 },
-                label = {
-                    Text(
-                        text = if (bookmarkSaved) {
-                            stringResource(R.string.bookmark_saved)
-                        } else {
-                            stringResource(R.string.action_bookmark)
-                        },
-                        fontSize = 12.sp
+                icon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_bookmark),
+                        contentDescription = null,
+                        tint = if (bookmarkSaved) WatchEmerald else WatchTextPrimary,
+                        modifier = Modifier.size(16.dp)
                     )
                 },
-                colors = ChipDefaults.secondaryChipColors(),
-                modifier = Modifier.sizeIn(minHeight = 48.dp)
+                label = {
+                    Text(
+                        text = stringResource(if (bookmarkSaved) R.string.bookmark_saved else R.string.action_bookmark),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (bookmarkSaved) WatchEmerald else WatchTextPrimary
+                    )
+                },
+                colors = ChipDefaults.secondaryChipColors(backgroundColor = WatchCardBg),
+                modifier = Modifier.sizeIn(minHeight = 42.dp)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StatusPill(
+                iconRes = R.drawable.ic_history,
+                text = stringResource(R.string.meta_retention_days, retentionDays),
+                tint = WatchTextSecondary
+            )
+            StatusPill(
+                iconRes = R.drawable.ic_storage,
+                text = storageText,
+                tint = WatchTextSecondary
+            )
+            StatusPill(
+                iconRes = if (batteryWarning) R.drawable.ic_warning else R.drawable.ic_battery,
+                text = "${batteryPercent}%",
+                tint = if (batteryWarning) WatchAmber else WatchEmerald
             )
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "${retentionDays}d · ${segmentCount}seg · $storageText",
-            fontSize = 12.sp,
-            color = Color(0xFF9CA3AF),
-            textAlign = TextAlign.Center
+    }
+}
+
+@Composable
+private fun StatusPill(iconRes: Int, text: String, tint: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .background(WatchCardBg, RoundedCornerShape(10.dp))
+            .padding(horizontal = 6.dp, vertical = 3.dp)
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(11.dp)
         )
+        Spacer(modifier = Modifier.width(3.dp))
         Text(
-            text = if (batteryWarning) {
-                "${batteryPercent}% ⚠"
-            } else {
-                "${batteryPercent}%"
-            },
-            fontSize = 12.sp,
-            fontWeight = if (batteryWarning) FontWeight.Bold else FontWeight.Normal,
-            color = if (batteryWarning) Color(0xFFF59E0B) else Color(0xFF9CA3AF),
-            textAlign = TextAlign.Center
+            text = text,
+            style = TextStyle(
+                fontSize = 11.sp,
+                color = tint,
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum"
+            )
         )
     }
 }

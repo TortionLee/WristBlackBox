@@ -259,7 +259,14 @@ class PhoneSyncClient(
             } else {
                 tempFile.delete()
                 _lastFailedRequest.value = originalRequest
-                _syncStatus.value = "검증 실패 ($ackStatus) — 워치 원본 보존됨"
+                val reasonKo = when (ackStatus) {
+                    TransferAckStatus.SIZE_MISMATCH -> "파일 크기 불일치"
+                    TransferAckStatus.CHECKSUM_MISMATCH -> "파일 무결성 불일치"
+                    TransferAckStatus.IO_ERROR -> "전송 오류"
+                    TransferAckStatus.CANCELLED -> "전송 취소"
+                    TransferAckStatus.VERIFIED_OK -> "검증 완료"
+                }
+                _syncStatus.value = "검증 실패 ($reasonKo) — 워치 원본은 안전하게 보존됨"
             }
 
             val ack = TransferAck(

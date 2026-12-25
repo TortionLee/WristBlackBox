@@ -1,12 +1,22 @@
 <resources>
     <string name="app_name">리스트 블랙박스</string>
     <string name="tab_timeline">타임라인</string>
-    <string name="tab_clips">가져온 클립</string>
-    <string name="tab_settings">설정</string>
-    <string name="sync_refresh">워치 새로고침</string>
-    <string name="export_selected">선택 구간만 가져오기</string>
+    <string name="tab_clips">보관함</string>
+    <string name="tab_settings">설정·Pro</string>
+    <string name="sync_refresh">새로고침</string>
+    <string name="export_selected">이 범위 추출</string>
     <string name="pro_title">리스트 블랙박스 Pro</string>
-    <string name="pro_subtitle">일회성 구매 · 구독 없음 · 100% 로컬 보관</string>
-    <string name="pro_cta">Pro 잠금 해제 (₩9,900)</string>
-    <string name="pro_restore">구매 복원</string>
+    <string name="pro_subtitle">한 번만 결제 · 구독 없음</string>
+    <string name="pro_cta">Pro 잠금 해제 (%1$s)</string>
+    <string name="pro_restore">구매 내역 복원</string>
+    <string name="consent_title">로컬 우선 개인정보 안내</string>
+    <string name="consent_cta">확인했으며 동의하고 시작</string>
+    <string name="empty_timeline">아직 동기화된 워치 녹음이 없습니다.\n워치에서 녹음을 시작한 뒤 새로고침을 눌러 주세요.</string>
+    <string name="empty_clips">가져온 오디오 클립이 없습니다.\n타임라인에서 필요한 구간만 선택해 저장해 보세요.</string>
+    <string name="verified_badge">검증 완료</string>
+    <string name="tech_details_show">기술 정보 보기</string>
+    <string name="tech_details_hide">기술 정보 숨기기</string>
+    <string name="range_banner">시작 선택됨: %1$s · 끝 구간을 눌러 추출</string>
+    <string name="cancel">취소</string>
+    <string name="retry_transfer">중단된 구간 다시 가져오기</string>
 </resources>

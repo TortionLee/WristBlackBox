@@ -7,12 +7,15 @@
     <string name="action_stop">Stop</string>
     <string name="action_start">Start</string>
     <string name="action_bookmark">Bookmark</string>
-    <string name="bookmark_saved">Saved!</string>
+    <string name="bookmark_saved">Saved</string>
     <string name="status_idle">Ready</string>
     <string name="status_recording">Recording</string>
     <string name="consent_title">Local Recording Notice</string>
-    <string name="consent_body">Audio stays on this watch in a circular buffer until you export a selected range. Follow local recording consent laws.</string>
+    <string name="consent_body">Audio stays inside this watch until you export a selected range. Follow local recording consent laws.</string>
     <string name="consent_accept">Agree &amp; Start</string>
-    <string name="perm_rationale">Microphone and notification permissions are required for transparent standalone recording.</string>
-    <string name="perm_grant">Grant</string>
+    <string name="perm_rationale">Microphone and notification permissions are needed for transparent standalone recording.</string>
+    <string name="perm_grant">Allow Permissions</string>
+    <string name="meta_retention_days">%1$dd</string>
+    <string name="meta_segments">%1$d clips</string>
+    <string name="low_battery_badge">Low battery</string>
 </resources>

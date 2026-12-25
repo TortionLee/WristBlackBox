@@ -1,12 +1,22 @@
 <resources>
     <string name="app_name">Wrist BlackBox</string>
     <string name="tab_timeline">Timeline</string>
-    <string name="tab_clips">Imported Clips</string>
-    <string name="tab_settings">Settings</string>
-    <string name="sync_refresh">Refresh Watch</string>
-    <string name="export_selected">Import Selected Range</string>
+    <string name="tab_clips">Library</string>
+    <string name="tab_settings">Settings &amp; Pro</string>
+    <string name="sync_refresh">Refresh</string>
+    <string name="export_selected">Import Range</string>
     <string name="pro_title">Wrist BlackBox Pro</string>
-    <string name="pro_subtitle">One-time unlock · No subscription · 100% local</string>
-    <string name="pro_cta">Unlock Pro (₩9,900)</string>
+    <string name="pro_subtitle">One-time purchase · No subscription</string>
+    <string name="pro_cta">Unlock Pro (%1$s)</string>
     <string name="pro_restore">Restore Purchases</string>
+    <string name="consent_title">Local-First Privacy Notice</string>
+    <string name="consent_cta">I understand and agree</string>
+    <string name="empty_timeline">No watch recordings synced yet.\nStart recording on your watch, then tap Refresh.</string>
+    <string name="empty_clips">No imported clips yet.\nSelect a segment on the Timeline to save it here.</string>
+    <string name="verified_badge">Verified</string>
+    <string name="tech_details_show">Show technical details</string>
+    <string name="tech_details_hide">Hide technical details</string>
+    <string name="range_banner">Start selected: %1$s · Tap end clip to export</string>
+    <string name="cancel">Cancel</string>
+    <string name="retry_transfer">Retry interrupted transfer</string>
 </resources>

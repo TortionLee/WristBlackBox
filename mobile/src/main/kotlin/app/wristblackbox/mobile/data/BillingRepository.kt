@@ -105,7 +105,7 @@ class BillingRepository(context: Context) : PurchasesUpdatedListener {
                         _formattedPrice.value = price
                     }
                     if (!_entitlement.value.isProUnlocked) {
-                        _billingStatus.value = "구매 가능 (${_formattedPrice.value})"
+                        _billingStatus.value = "구매 가능 · ${_formattedPrice.value}"
                     }
                 } else if (productDetailsResult.unfetchedProductList.isNotEmpty()) {
                     _billingStatus.value = "상품 정보 조회 실패 (Play Console 상품 상태 확인 필요)"
@@ -183,10 +183,10 @@ class BillingRepository(context: Context) : PurchasesUpdatedListener {
             purchased != null -> {
                 acknowledgeIfNeeded(purchased)
                 saveUnlocked(purchased.purchaseToken)
-                _billingStatus.value = "Pro 잠금 해제 완료"
+                _billingStatus.value = "Pro가 활성화되어 있습니다"
             }
             pending != null -> {
-                _billingStatus.value = "결제 승인 대기 중(PENDING) — 완료 시 자동 해제됩니다."
+                _billingStatus.value = "결제 승인 대기 중 — 완료되면 자동으로 Pro가 열립니다."
             }
             fromRestore && !_entitlement.value.isProUnlocked -> {
                 _billingStatus.value = "복원할 Pro 구매 내역이 없습니다."
