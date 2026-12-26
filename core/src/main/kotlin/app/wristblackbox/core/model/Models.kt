@@ -18,9 +18,9 @@ enum class RecordingMode {
  */
 @Serializable
 enum class EventSensitivity(val thresholdDbfs: Double) {
-    LOW(thresholdDbfs = -30.0),
-    MEDIUM(thresholdDbfs = -38.0),
-    HIGH(thresholdDbfs = -45.0)
+    LOW(thresholdDbfs = -38.0),
+    MEDIUM(thresholdDbfs = -46.0),
+    HIGH(thresholdDbfs = -54.0)
 }
 
 /**
@@ -127,7 +127,10 @@ data class WatchIndexSnapshot(
     val bookmarks: List<Bookmark>,
     val recordingMode: RecordingMode = RecordingMode.CONTINUOUS,
     val eventSensitivity: EventSensitivity = EventSensitivity.MEDIUM,
-    val activeEventLabel: String? = null
+    val activeEventLabel: String? = null,
+    val wristDetectEnabled: Boolean = false,
+    val offBodySensorAvailable: Boolean = true,
+    val isOffWristWaiting: Boolean = false
 )
 
 @Serializable
@@ -139,7 +142,8 @@ data class SettingsUpdatePayload(
     val eventSensitivity: EventSensitivity? = null,
     val preRollSeconds: Int? = null,
     val quietHangoverSeconds: Int? = null,
-    val maxEventPartMinutes: Int? = null
+    val maxEventPartMinutes: Int? = null,
+    val wristDetectEnabled: Boolean? = null
 )
 
 @Serializable

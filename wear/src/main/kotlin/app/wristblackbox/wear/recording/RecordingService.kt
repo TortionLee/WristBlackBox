@@ -20,6 +20,7 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import app.wristblackbox.core.event.EventDetector
@@ -81,6 +82,11 @@ class RecordingService : Service() {
     private var gapStartMs: Long? = null
     private var gapReasonNote: String = ""
 
+    // Wrist-worn (off-body) auto-pause/resume monitor
+    private var wristMonitor: WristWearMonitor? = null
+    @Volatile
+    private var pausedByOffWrist: Boolean = false
+
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
@@ -127,6 +133,13 @@ class RecordingService : Service() {
         repository = (application as WristBlackBoxWearApp).segmentRepository
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         ensureNotificationChannel()
+        wristMonitor = WristWearMonitor(
+            context = this,
+            onSensorAvailability = { available -> repository.setOffBodySensorAvailable(available) },
+            onOffWristConfirmed = { handleOffWrist() },
+            onOnWrist = { handleOnWrist() }
+        )
+        repository.setOffBodySensorAvailable(wristMonitor?.isSensorAvailable == true)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -139,6 +152,34 @@ class RecordingService : Service() {
                 repository.addBookmark()
                 return START_STICKY
             }
+            ACTION_RELOAD_SETTINGS -> {
+                val desiredMode = repository.recordingMode
+                val isRunning = rotationJob != null || eventJob != null || pausedByOffWrist
+                Log.d(TAG, "ACTION_RELOAD_SETTINGS desiredMode=$desiredMode activeMode=$activeMode running=$isRunning wristDetect=${repository.wristDetectEnabled} sens=${repository.eventSensitivity}")
+                if (isRunning) {
+                    if (repository.wristDetectEnabled) {
+                        wristMonitor?.start()
+                    } else {
+                        wristMonitor?.stop()
+                        if (pausedByOffWrist) {
+                            handleOnWrist()
+                        }
+                    }
+                    if (!pausedByOffWrist && desiredMode != activeMode) {
+                        rotationJob?.cancel()
+                        rotationJob = null
+                        eventJob?.cancel()
+                        eventJob = null
+                        finalizeCurrentSegment()
+                        activeMode = desiredMode
+                        repository.updateLiveDbfs(-96.0)
+                        startActiveModeLoop()
+                    } else {
+                        activeMode = desiredMode
+                    }
+                }
+                return START_STICKY
+            }
             else -> {
                 if (!hasRecordPermission()) {
                     val now = System.currentTimeMillis()
@@ -147,17 +188,14 @@ class RecordingService : Service() {
                     return START_NOT_STICKY
                 }
                 startForegroundCompat()
-                if (rotationJob == null && eventJob == null) {
+                if (rotationJob == null && eventJob == null && !pausedByOffWrist) {
                     activeMode = repository.recordingMode
                     acquireWakeLock()
                     requestAudioFocus()
-                    if (activeMode == RecordingMode.EVENT_TRIGGERED) {
-                        startEventTriggeredLoop()
-                    } else {
-                        repository.setActiveEventLabel(null)
-                        startNewSegment()
-                        startRotationLoop()
+                    if (repository.wristDetectEnabled) {
+                        wristMonitor?.start()
                     }
+                    startActiveModeLoop()
                 }
                 return START_STICKY
             }
@@ -224,21 +262,23 @@ class RecordingService : Service() {
     private fun startEventTriggeredLoop() {
         eventJob = serviceScope.launch {
             val sampleRate = PreRollBuffer.DEFAULT_SAMPLE_RATE_HZ
-            val minBufBytes = AudioRecord.getMinBufferSize(
+            val rawMinBuf = AudioRecord.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(sampleRate / 5 * 2)
+            )
+            if (rawMinBuf <= 0) {
+                Log.e(TAG, "AudioRecord.getMinBufferSize failed: $rawMinBuf")
+                val now = System.currentTimeMillis()
+                repository.recordGap(now, now, GapReason.SERVICE_RESTARTED, "getMinBufferSize=$rawMinBuf")
+                stopRecordingAndSelf()
+                return@launch
+            }
+            val bufBytes = maxOf(rawMinBuf * 2, sampleRate * 2) // at least 1s buffer
 
-            val audioRecord = try {
-                AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBufBytes * 2
-                )
-            } catch (_: Exception) {
+            val audioRecord = createInitializedAudioRecord(sampleRate, bufBytes)
+            if (audioRecord == null) {
+                Log.e(TAG, "Unable to initialize AudioRecord with VOICE_RECOGNITION or MIC")
                 val now = System.currentTimeMillis()
                 repository.recordGap(now, now, GapReason.SERVICE_RESTARTED, "AudioRecord init failed")
                 stopRecordingAndSelf()
@@ -252,6 +292,9 @@ class RecordingService : Service() {
             )
             val frameBuf = ShortArray(sampleRate / 10) // 100 ms frames
             var lastHealthCheckMs = System.currentTimeMillis()
+            var lastLiveUiMs = 0L
+            var lastLogMs = 0L
+            var consecutiveReadErrors = 0
             silenceGapStartMs = System.currentTimeMillis()
 
             repository.setRecordingFlag(true)
@@ -259,8 +302,18 @@ class RecordingService : Service() {
 
             try {
                 audioRecord.startRecording()
+                if (audioRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    Log.e(TAG, "AudioRecord failed to enter RECORDSTATE_RECORDING (state=${audioRecord.recordingState})")
+                    val now = System.currentTimeMillis()
+                    repository.recordGap(now, now, GapReason.SERVICE_RESTARTED, "startRecording state=${audioRecord.recordingState}")
+                    return@launch
+                }
+                Log.d(TAG, "EVENT_TRIGGERED loop started sampleRate=$sampleRate sens=${detector.sensitivity} threshold=${detector.sensitivity.thresholdDbfs} dBFS")
                 while (isActive) {
                     val now = System.currentTimeMillis()
+                    // Always reflect live sensitivity changes immediately
+                    detector.sensitivity = repository.eventSensitivity
+
                     if (now - lastHealthCheckMs >= CHECK_INTERVAL_MS) {
                         lastHealthCheckMs = now
                         detector.sensitivity = repository.eventSensitivity
@@ -296,12 +349,42 @@ class RecordingService : Service() {
                     }
 
                     val read = audioRecord.read(frameBuf, 0, frameBuf.size)
-                    if (read <= 0) {
-                        delay(20L)
+                    if (read < 0) {
+                        consecutiveReadErrors += 1
+                        Log.w(TAG, "AudioRecord.read error code=$read (count=$consecutiveReadErrors)")
+                        if (read == AudioRecord.ERROR_DEAD_OBJECT || consecutiveReadErrors >= 20) {
+                            Log.e(TAG, "Aborting EVENT_TRIGGERED loop due to AudioRecord errors")
+                            break
+                        }
+                        delay(50L)
                         continue
                     }
+                    if (read == 0) {
+                        delay(15L)
+                        continue
+                    }
+                    consecutiveReadErrors = 0
 
-                    when (val action = detector.processFrame(frameBuf, read, now)) {
+                    val action = detector.processFrame(frameBuf, read, now)
+                    val currentDbfs = detector.lastDbfs
+                    if (now - lastLiveUiMs >= 300L) {
+                        lastLiveUiMs = now
+                        repository.updateLiveDbfs(currentDbfs)
+                    }
+                    if (now - lastLogMs >= 2_000L) {
+                        lastLogMs = now
+                        Log.d(
+                            TAG,
+                            "dbfs=%.1f threshold=%.1f sens=%s active=%s".format(
+                                currentDbfs,
+                                detector.sensitivity.thresholdDbfs,
+                                detector.sensitivity.name,
+                                detector.isEventActive
+                            )
+                        )
+                    }
+
+                    when (action) {
                         EventDetectorAction.None -> {
                             if (detector.isEventActive) {
                                 activeEncoder?.writePcm(frameBuf, read)
@@ -319,6 +402,7 @@ class RecordingService : Service() {
                             silenceGapStartMs = null
 
                             val label = EventDetector.formatEventLabel(action.eventNumber, action.partIndex, null)
+                            Log.d(TAG, "Event STARTED: $label dbfs=%.1f".format(detector.lastDbfs))
                             repository.setActiveEventLabel(label)
                             val preRollData = preRoll.snapshot()
                             val partStart = (now - (preRollData.size * 1000L / sampleRate)).coerceAtLeast(0L)
@@ -338,6 +422,7 @@ class RecordingService : Service() {
                         }
                         is EventDetectorAction.CloseEvent -> {
                             finalizeEventPart(action.eventId, action.eventNumber, action.lastPartIndex, action.lastPartIndex)
+                            Log.d(TAG, "Event CLOSED: event#${action.eventNumber} totalParts=${action.lastPartIndex}")
                             repository.finalizeEventTotalParts(action.eventId, action.lastPartIndex)
                             repository.setActiveEventLabel("이벤트 대기")
                             silenceGapStartMs = now
@@ -362,10 +447,44 @@ class RecordingService : Service() {
             } finally {
                 runCatching { audioRecord.stop() }
                 runCatching { audioRecord.release() }
-                repository.setActiveEventLabel(null)
-                stopRecordingAndSelf()
+                repository.updateLiveDbfs(-96.0)
+                if (!pausedByOffWrist) {
+                    repository.setActiveEventLabel(null)
+                    stopRecordingAndSelf()
+                }
             }
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun createInitializedAudioRecord(sampleRate: Int, bufBytes: Int): AudioRecord? {
+        val sources = listOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC
+        )
+        for (source in sources) {
+            val candidate = try {
+                AudioRecord(
+                    source,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufBytes
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "AudioRecord constructor failed for source=$source", e)
+                null
+            }
+            if (candidate != null) {
+                if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                    Log.d(TAG, "AudioRecord initialized OK source=$source bufBytes=$bufBytes")
+                    return candidate
+                }
+                Log.w(TAG, "AudioRecord UNINITIALIZED for source=$source (state=${candidate.state})")
+                runCatching { candidate.release() }
+            }
+        }
+        return null
     }
 
     private fun startEventPart(startEpochMs: Long) {
@@ -407,6 +526,7 @@ class RecordingService : Service() {
         repository.setActiveRecordingSegmentId(null)
 
         val ok = enc.stopAndFinalize()
+        Log.d(TAG, "finalizeEventPart ok=$ok event#$eventNumber part=$partIndex size=${file?.length() ?: 0L}")
         if (ok && segId != null && file != null) {
             repository.registerCompletedSegment(
                 segmentId = segId,
@@ -519,13 +639,70 @@ class RecordingService : Service() {
         gapReasonNote = ""
     }
 
+    private fun startActiveModeLoop() {
+        pausedByOffWrist = false
+        repository.setOffWristWaiting(false)
+        updateNotificationText(getString(R.string.notif_recording_text))
+        if (activeMode == RecordingMode.EVENT_TRIGGERED) {
+            startEventTriggeredLoop()
+        } else {
+            repository.setActiveEventLabel(null)
+            startNewSegment()
+            startRotationLoop()
+        }
+    }
+
+    private fun handleOffWrist() {
+        if (!repository.wristDetectEnabled) return
+        if (pausedByOffWrist) return
+        if (rotationJob == null && eventJob == null) return
+
+        Log.d("WBB_WRIST", "handleOffWrist: releasing mic while keeping FGS alive for API 34+ safe resume")
+        pausedByOffWrist = true
+        // Cancel loops cleanly so AudioRecord / MediaRecorder are released completely
+        rotationJob?.cancel()
+        rotationJob = null
+        eventJob?.cancel()
+        eventJob = null
+        finalizeCurrentSegment()
+        repository.updateLiveDbfs(-96.0)
+        repository.setActiveEventLabel("착용 대기 중")
+        repository.setOffWristWaiting(true)
+        repository.setRecordingFlag(true) // FGS still armed for instant resume
+        updateNotificationText("착용 대기 중 · 워치를 착용하면 자동 재개됩니다")
+    }
+
+    private fun handleOnWrist() {
+        if (!pausedByOffWrist) return
+        Log.d("WBB_WRIST", "handleOnWrist: resuming mode=$activeMode")
+        if (!hasRecordPermission()) {
+            val now = System.currentTimeMillis()
+            repository.recordGap(now, now, GapReason.PERMISSION_REVOKED, "Permission lost while off-wrist")
+            stopRecordingAndSelf()
+            return
+        }
+        activeMode = repository.recordingMode
+        startActiveModeLoop()
+    }
+
+    private fun updateNotificationText(contentText: String) {
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.notify(NOTIFICATION_ID, buildNotification(contentText))
+        }
+    }
+
     private fun stopRecordingAndSelf() {
+        wristMonitor?.stop()
+        pausedByOffWrist = false
+        repository.setOffWristWaiting(false)
         rotationJob?.cancel()
         rotationJob = null
         eventJob?.cancel()
         eventJob = null
         finalizeCurrentSegment()
         flushOpenGapIfAny()
+        repository.updateLiveDbfs(-96.0)
         repository.setActiveEventLabel(null)
         repository.setRecordingFlag(false)
         abandonAudioFocus()
@@ -581,7 +758,7 @@ class RecordingService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(contentText: String = getString(R.string.notif_recording_text)): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -604,7 +781,7 @@ class RecordingService : Service() {
             .setSmallIcon(R.drawable.ic_stat_recording_dot)
             .setColor(0xFF3B82F6.toInt())
             .setContentTitle(getString(R.string.notif_recording_title))
-            .setContentText(getString(R.string.notif_recording_text))
+            .setContentText(contentText)
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
@@ -615,6 +792,7 @@ class RecordingService : Service() {
     }
 
     override fun onDestroy() {
+        wristMonitor?.stop()
         rotationJob?.cancel()
         rotationJob = null
         eventJob?.cancel()
@@ -637,6 +815,8 @@ class RecordingService : Service() {
         const val ACTION_START = "app.wristblackbox.wear.ACTION_START"
         const val ACTION_STOP = "app.wristblackbox.wear.ACTION_STOP"
         const val ACTION_BOOKMARK = "app.wristblackbox.wear.ACTION_BOOKMARK"
+        const val ACTION_RELOAD_SETTINGS = "app.wristblackbox.wear.ACTION_RELOAD_SETTINGS"
+        private const val TAG = "WBB_EVENT"
 
         private const val SEGMENT_DURATION_MS = 5L * 60L * 1000L
         private const val CHECK_INTERVAL_MS = 15L * 1000L

@@ -202,10 +202,11 @@ class CoreDomainTest {
         val loud = ShortArray(160) { 10_000 } // ~ -10.3 dBFS
         val quiet = ShortArray(160) { 0 }     // -96 dBFS
 
-        // Debounce requires 500 ms consecutive loud frames
-        assertEquals(EventDetectorAction.None, detector.processFrame(loud, nowEpochMs = 1_000L))
-        assertEquals(EventDetectorAction.None, detector.processFrame(loud, nowEpochMs = 1_300L))
-        val started = detector.processFrame(loud, nowEpochMs = 1_550L) as EventDetectorAction.StartEvent
+        // Debounce uses leaky accumulator: brief quiet syllable dip does not reset progress to zero
+        assertEquals(EventDetectorAction.None, detector.processFrame(loud, nowEpochMs = 1_000L)) // +100ms = 100
+        assertEquals(EventDetectorAction.None, detector.processFrame(loud, nowEpochMs = 1_200L)) // +200ms = 300
+        assertEquals(EventDetectorAction.None, detector.processFrame(quiet, nowEpochMs = 1_300L)) // -50ms = 250
+        val started = detector.processFrame(loud, nowEpochMs = 1_550L) as EventDetectorAction.StartEvent // +250ms -> trigger
         assertEquals(1, started.eventNumber)
         assertEquals(1, started.partIndex)
 

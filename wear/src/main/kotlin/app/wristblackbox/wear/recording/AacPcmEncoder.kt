@@ -4,6 +4,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.util.Log
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -47,7 +48,8 @@ class AacPcmEncoder(
             codec = enc
             muxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "AacPcmEncoder.start failed", e)
             releaseSilently()
             runCatching { tempFile.delete() }
             false
@@ -107,7 +109,8 @@ class AacPcmEncoder(
                 runCatching { outputFile.delete() }
                 false
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "AacPcmEncoder.stopAndFinalize failed", e)
             releaseSilently()
             runCatching { tempFile.delete() }
             runCatching { outputFile.delete() }
@@ -165,6 +168,7 @@ class AacPcmEncoder(
     }
 
     companion object {
+        private const val TAG = "WBB_EVENT"
         private const val TIMEOUT_US = 10_000L
     }
 }

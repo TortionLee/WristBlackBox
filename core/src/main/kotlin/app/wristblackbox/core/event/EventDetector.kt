@@ -104,19 +104,31 @@ class EventDetector(
     var activePartStartMs: Long = 0L
         private set
 
-    private var loudStartMs: Long? = null
+    private var accumulatedLoudMs: Long = 0L
+    private var lastFrameEpochMs: Long? = null
     private var lastLoudMs: Long = 0L
+
+    var lastDbfs: Double = -96.0
+        private set
 
     val isEventActive: Boolean get() = activeEventId != null
 
     fun processFrame(samples: ShortArray, count: Int = samples.size, nowEpochMs: Long): EventDetectorAction {
         val dbfs = computeDbfs(samples, count)
+        lastDbfs = dbfs
         val isLoud = dbfs >= sensitivity.thresholdDbfs
+        val prevMs = lastFrameEpochMs
+        val frameDeltaMs = if (prevMs != null && nowEpochMs > prevMs) {
+            (nowEpochMs - prevMs).coerceAtMost(500L)
+        } else {
+            100L
+        }
+        lastFrameEpochMs = nowEpochMs
 
         if (!isEventActive) {
             if (isLoud) {
-                val start = loudStartMs ?: nowEpochMs.also { loudStartMs = it }
-                if (nowEpochMs - start >= triggerDebounceMs) {
+                accumulatedLoudMs = (accumulatedLoudMs + frameDeltaMs).coerceAtMost(triggerDebounceMs)
+                if (accumulatedLoudMs >= triggerDebounceMs) {
                     val eventId = UUID.randomUUID().toString()
                     val eventNum = nextEventNumber
                     nextEventNumber += 1
@@ -125,11 +137,12 @@ class EventDetector(
                     activePartIndex = 1
                     activePartStartMs = nowEpochMs
                     lastLoudMs = nowEpochMs
-                    loudStartMs = null
+                    accumulatedLoudMs = 0L
                     return EventDetectorAction.StartEvent(eventId, eventNum, 1)
                 }
             } else {
-                loudStartMs = null
+                // Leaky decay so a brief dip between syllables does not reset progress to zero
+                accumulatedLoudMs = (accumulatedLoudMs - frameDeltaMs / 2L).coerceAtLeast(0L)
             }
             return EventDetectorAction.None
         }
@@ -173,12 +186,13 @@ class EventDetector(
         activeEventNumber = null
         activePartIndex = 0
         activePartStartMs = 0L
-        loudStartMs = null
+        accumulatedLoudMs = 0L
+        lastFrameEpochMs = null
         lastLoudMs = 0L
     }
 
     companion object {
-        const val DEFAULT_TRIGGER_DEBOUNCE_MS = 500L
+        const val DEFAULT_TRIGGER_DEBOUNCE_MS = 300L
         const val DEFAULT_QUIET_HANGOVER_MS = 60_000L // 1 minute quiet hangover
         const val DEFAULT_MAX_PART_DURATION_MS = 60L * 60_000L // 60 minutes per part
 

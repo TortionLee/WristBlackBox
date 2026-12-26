@@ -59,11 +59,22 @@ class SegmentRepository(private val context: Context) {
     private var activeRecordingSegmentId: String? = null
     @Volatile
     private var activeEventLabel: String? = null
+    @Volatile
+    private var offBodySensorAvailable: Boolean = true
+    @Volatile
+    private var isOffWristWaiting: Boolean = false
 
     private val activeTransfers: MutableMap<String, PersistedTransferRecord> = loadTransferLocks()
 
     private val _snapshot = MutableStateFlow(loadOrEmpty())
     val snapshot: StateFlow<WatchIndexSnapshot> = _snapshot.asStateFlow()
+
+    private val _liveDbfs = MutableStateFlow(-96.0)
+    val liveDbfs: StateFlow<Double> = _liveDbfs.asStateFlow()
+
+    fun updateLiveDbfs(dbfs: Double) {
+        _liveDbfs.value = dbfs
+    }
 
     init {
         recoverFromUncleanShutdown()
@@ -118,6 +129,27 @@ class SegmentRepository(private val context: Context) {
             prefs.edit().putString("event_sensitivity", value.name).apply()
             publish()
         }
+
+    var wristDetectEnabled: Boolean
+        get() = prefs.getBoolean("wrist_detect_enabled", false)
+        set(value) {
+            prefs.edit().putBoolean("wrist_detect_enabled", value).apply()
+            publish()
+        }
+
+    fun setOffBodySensorAvailable(available: Boolean) {
+        if (offBodySensorAvailable != available) {
+            offBodySensorAvailable = available
+            publish()
+        }
+    }
+
+    fun setOffWristWaiting(waiting: Boolean) {
+        if (isOffWristWaiting != waiting) {
+            isOffWristWaiting = waiting
+            publish()
+        }
+    }
 
     var nextEventNumber: Int
         get() = prefs.getInt("next_event_number", 1).coerceAtLeast(1)
@@ -206,6 +238,9 @@ class SegmentRepository(private val context: Context) {
         }
         payload.eventSensitivity?.let { sens ->
             prefs.edit().putString("event_sensitivity", sens.name).apply()
+        }
+        payload.wristDetectEnabled?.let { enabled ->
+            prefs.edit().putBoolean("wrist_detect_enabled", enabled).apply()
         }
         runEvictionLocked(_snapshot.value)
     }
@@ -492,7 +527,10 @@ class SegmentRepository(private val context: Context) {
         qualityPreset = qualityPreset,
         recordingMode = recordingMode,
         eventSensitivity = eventSensitivity,
-        activeEventLabel = activeEventLabel
+        activeEventLabel = activeEventLabel,
+        wristDetectEnabled = wristDetectEnabled,
+        offBodySensorAvailable = offBodySensorAvailable,
+        isOffWristWaiting = isOffWristWaiting
     )
 
     private fun loadOrEmpty(): WatchIndexSnapshot = runCatching {

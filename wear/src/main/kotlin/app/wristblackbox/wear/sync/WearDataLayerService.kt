@@ -1,5 +1,6 @@
 package app.wristblackbox.wear.sync
 
+import android.content.Intent
 import android.util.Log
 import app.wristblackbox.core.model.ExportRequest
 import app.wristblackbox.core.model.SettingsUpdatePayload
@@ -10,6 +11,7 @@ import app.wristblackbox.core.slicing.TimeRangeSlicer
 import app.wristblackbox.core.util.Sha256
 import app.wristblackbox.wear.WristBlackBoxWearApp
 import app.wristblackbox.wear.recording.AudioClipExtractor
+import app.wristblackbox.wear.recording.RecordingService
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
@@ -96,6 +98,17 @@ class WearDataLayerService : WearableListenerService() {
                     Log.e(TAG, "Failed to decode SettingsUpdatePayload", it)
                 }.getOrNull() ?: return
                 repo.applySettingsUpdate(payload)
+                if (repo.snapshot.value.isRecording) {
+                    runCatching {
+                        startService(
+                            Intent(this, RecordingService::class.java).apply {
+                                action = RecordingService.ACTION_RELOAD_SETTINGS
+                            }
+                        )
+                    }.onFailure {
+                        Log.w(TAG, "Failed to notify RecordingService of settings update", it)
+                    }
+                }
                 scope.launch { sendIndexSnapshot(nodeId) }
             }
         }

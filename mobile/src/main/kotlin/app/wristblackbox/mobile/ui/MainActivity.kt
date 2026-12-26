@@ -272,6 +272,11 @@ class MainActivity : ComponentActivity() {
                                             SettingsUpdatePayload(eventSensitivity = sensitivity)
                                         )
                                     },
+                                    onSelectWristDetect = { enabled ->
+                                        app.syncClient.updateWatchSettings(
+                                            SettingsUpdatePayload(wristDetectEnabled = enabled)
+                                        )
+                                    },
                                     onPurchasePro = { app.billingRepository.launchProPurchase(this@MainActivity) },
                                     onRestore = { app.billingRepository.restorePurchases() }
                                 )
@@ -505,9 +510,10 @@ private fun TimelineTab(
                             InfoChip(R.drawable.ic_history, "${s.retentionDays}일 보관", AppColors.TextSecondary)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        val modeText = when (s.recordingMode) {
-                            RecordingMode.CONTINUOUS -> "상시 녹음 모드"
-                            RecordingMode.EVENT_TRIGGERED -> {
+                        val modeText = when {
+                            s.isOffWristWaiting -> "착용 대기 중"
+                            s.recordingMode == RecordingMode.CONTINUOUS -> "상시 녹음 모드"
+                            else -> {
                                 val active = s.activeEventLabel?.takeIf { it.isNotBlank() }
                                 if (active != null) "이벤트 감지 · $active" else "이벤트 감지 대기"
                             }
@@ -1262,6 +1268,7 @@ private fun SettingsAndProTab(
     onSelectBatteryGuard: (Int) -> Unit,
     onSelectRecordingMode: (RecordingMode) -> Unit,
     onSelectEventSensitivity: (EventSensitivity) -> Unit,
+    onSelectWristDetect: (Boolean) -> Unit,
     onPurchasePro: () -> Unit,
     onRestore: () -> Unit
 ) {
@@ -1425,6 +1432,49 @@ private fun SettingsAndProTab(
                             text = "프리롤 15초 · 무음 1분 후 자동 종료 · 1시간 단위 분할",
                             style = MaterialTheme.typography.bodySmall,
                             color = AppColors.TextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    val wristEnabled = snapshot?.wristDetectEnabled == true
+                    val sensorAvailable = snapshot?.offBodySensorAvailable != false
+                    Text(
+                        text = "착용 시에만 자동 녹음",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !wristEnabled,
+                            onClick = { onSelectWristDetect(false) },
+                            label = { Text("항상 동작") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AppColors.Primary.copy(alpha = 0.22f),
+                                selectedLabelColor = AppColors.Primary
+                            )
+                        )
+                        FilterChip(
+                            selected = wristEnabled,
+                            onClick = { onSelectWristDetect(true) },
+                            label = { Text("착용 시 자동") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AppColors.Emerald.copy(alpha = 0.22f),
+                                selectedLabelColor = AppColors.Emerald
+                            )
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "워치를 풀면 마이크를 자동으로 끄고, 다시 착용하면 자동으로 켜집니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextSecondary
+                    )
+                    if (wristEnabled && !sensorAvailable) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "연결된 워치가 착용 감지를 지원하지 않습니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.Amber
                         )
                     }
                 }

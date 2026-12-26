@@ -63,6 +63,7 @@ import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
+import app.wristblackbox.core.model.EventSensitivity
 import app.wristblackbox.core.model.RecordingMode
 import app.wristblackbox.wear.R
 import app.wristblackbox.wear.WristBlackBoxWearApp
@@ -93,6 +94,7 @@ class WearMainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 val snapshot by repo.snapshot.collectAsState()
+                val liveDbfs by repo.liveDbfs.collectAsState()
                 var consentAccepted by remember { mutableStateOf(repo.consentAccepted) }
                 val context = LocalContext.current
 
@@ -119,6 +121,20 @@ class WearMainActivity : ComponentActivity() {
                             ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
                     }
                 }
+                val bodySensorLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    if (granted) {
+                        repo.wristDetectEnabled = true
+                        if (snapshot.isRecording) {
+                            context.startService(
+                                Intent(context, RecordingService::class.java).apply {
+                                    action = RecordingService.ACTION_RELOAD_SETTINGS
+                                }
+                            )
+                        }
+                    }
+                }
 
                 Box(
                     modifier = Modifier
@@ -137,11 +153,35 @@ class WearMainActivity : ComponentActivity() {
                         else -> ControlScreen(
                             isRecording = snapshot.isRecording,
                             recordingMode = snapshot.recordingMode,
+                            eventSensitivity = snapshot.eventSensitivity,
+                            liveDbfs = liveDbfs,
                             activeEventLabel = snapshot.activeEventLabel,
+                            wristDetectEnabled = snapshot.wristDetectEnabled,
+                            offBodySensorAvailable = snapshot.offBodySensorAvailable,
+                            isOffWristWaiting = snapshot.isOffWristWaiting,
                             retentionDays = snapshot.retentionDays,
                             batteryPercent = snapshot.batteryPercent,
                             batteryGuardPercent = snapshot.batteryGuardPercent,
                             freeStorageBytes = snapshot.freeStorageBytes,
+                            onToggleWristDetect = {
+                                val next = !snapshot.wristDetectEnabled
+                                if (next && ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.BODY_SENSORS
+                                    ) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    bodySensorLauncher.launch(Manifest.permission.BODY_SENSORS)
+                                } else {
+                                    repo.wristDetectEnabled = next
+                                    if (snapshot.isRecording) {
+                                        context.startService(
+                                            Intent(context, RecordingService::class.java).apply {
+                                                action = RecordingService.ACTION_RELOAD_SETTINGS
+                                            }
+                                        )
+                                    }
+                                }
+                            },
                             onToggleRecord = {
                                 val action = if (snapshot.isRecording) {
                                     RecordingService.ACTION_STOP
@@ -286,11 +326,17 @@ private fun PermissionScreen(onGrant: () -> Unit) {
 private fun ControlScreen(
     isRecording: Boolean,
     recordingMode: RecordingMode,
+    eventSensitivity: EventSensitivity,
+    liveDbfs: Double,
     activeEventLabel: String?,
+    wristDetectEnabled: Boolean,
+    offBodySensorAvailable: Boolean,
+    isOffWristWaiting: Boolean,
     retentionDays: Int,
     batteryPercent: Int,
     batteryGuardPercent: Int,
     freeStorageBytes: Long,
+    onToggleWristDetect: () -> Unit,
     onToggleRecord: () -> Unit,
     onBookmark: () -> Unit
 ) {
@@ -345,6 +391,7 @@ private fun ControlScreen(
         verticalArrangement = Arrangement.Center
     ) {
         val statusText = when {
+            isRecording && isOffWristWaiting -> "착용 대기 중"
             isRecording && recordingMode == RecordingMode.EVENT_TRIGGERED ->
                 activeEventLabel ?: "이벤트 대기"
             isRecording -> formatElapsed(elapsedSec)
@@ -354,12 +401,30 @@ private fun ControlScreen(
         Text(
             text = statusText,
             style = TextStyle(
-                fontSize = if (isRecording) 18.sp else 13.sp,
+                fontSize = if (isRecording) 17.sp else 13.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (isRecording) WatchRecordRed else WatchTextSecondary,
                 fontFeatureSettings = "tnum"
             )
         )
+        if (isRecording && !isOffWristWaiting && recordingMode == RecordingMode.EVENT_TRIGGERED) {
+            val isAbove = liveDbfs >= eventSensitivity.thresholdDbfs
+            val dbText = String.format(
+                Locale.getDefault(),
+                "%.0f dB · 기준 %.0f dB",
+                liveDbfs,
+                eventSensitivity.thresholdDbfs
+            )
+            Text(
+                text = dbText,
+                style = TextStyle(
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isAbove) WatchEmerald else WatchTextSecondary,
+                    fontFeatureSettings = "tnum"
+                )
+            )
+        }
 
         Spacer(modifier = Modifier.height(6.dp))
 
@@ -393,7 +458,35 @@ private fun ControlScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Chip(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onToggleWristDetect()
+            },
+            label = {
+                Text(
+                    text = if (wristDetectEnabled) "착용 시 자동: 켜짐" else "착용 시 자동: 꺼짐",
+                    fontSize = 10.sp,
+                    maxLines = 1
+                )
+            },
+            colors = ChipDefaults.chipColors(
+                backgroundColor = if (wristDetectEnabled) WatchEmerald.copy(alpha = 0.22f) else WatchCardBg,
+                contentColor = if (wristDetectEnabled) WatchEmerald else WatchTextSecondary
+            ),
+            modifier = Modifier.height(28.dp)
+        )
+        if (wristDetectEnabled && !offBodySensorAvailable) {
+            Text(
+                text = "착용 센서 미지원 기기",
+                fontSize = 9.sp,
+                color = WatchAmber
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
 
         if (isRecording) {
             Chip(
