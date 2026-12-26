@@ -3,6 +3,27 @@ package app.wristblackbox.core.model
 import kotlinx.serialization.Serializable
 
 /**
+ * Watch recording mode:
+ * - CONTINUOUS: 5-minute rotating AAC-LC segments (100% continuous evidence mode).
+ * - EVENT_TRIGGERED: 15s PCM pre-roll + RMS/dBFS trigger + 60s quiet hangover + 60m part split.
+ */
+@Serializable
+enum class RecordingMode {
+    CONTINUOUS,
+    EVENT_TRIGGERED
+}
+
+/**
+ * dBFS trigger threshold presets for smart event-triggered recording.
+ */
+@Serializable
+enum class EventSensitivity(val thresholdDbfs: Double) {
+    LOW(thresholdDbfs = -30.0),
+    MEDIUM(thresholdDbfs = -38.0),
+    HIGH(thresholdDbfs = -45.0)
+}
+
+/**
  * Encoding presets for standalone watch recording.
  * Default matches the master plan hypothesis: Mono AAC-LC 64 kbps (~659 MiB / 691 MB decimal per 24h).
  */
@@ -42,7 +63,8 @@ enum class GapReason {
     STORAGE_LIMIT_EMERGENCY_STOP,
     AUDIO_FOCUS_LOST,
     SERVICE_RESTARTED,
-    USER_PAUSED
+    USER_PAUSED,
+    SILENCE_SKIPPED
 }
 
 @Serializable
@@ -67,6 +89,7 @@ data class Bookmark(
 /**
  * Metadata-only record synced to the phone companion app.
  * Raw audio bytes NEVER leave the watch automatically.
+ * For EVENT_TRIGGERED recordings, eventId/eventNumber/partIndex/totalParts link split parts.
  */
 @Serializable
 data class AudioSegment(
@@ -79,14 +102,18 @@ data class AudioSegment(
     val bitrateBps: Int,
     val sampleRateHz: Int,
     val pinned: Boolean = false,
-    val exportedCount: Int = 0
+    val exportedCount: Int = 0,
+    val eventId: String? = null,
+    val eventNumber: Int? = null,
+    val partIndex: Int? = null,
+    val totalParts: Int? = null
 ) {
     val durationMs: Long get() = (endEpochMs - startEpochMs).coerceAtLeast(0L)
 }
 
 @Serializable
 data class WatchIndexSnapshot(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
     val updatedAtEpochMs: Long,
     val isRecording: Boolean,
     val batteryPercent: Int,
@@ -97,14 +124,22 @@ data class WatchIndexSnapshot(
     val qualityPreset: AudioQualityPreset,
     val segments: List<AudioSegment>,
     val gaps: List<RecordingGap>,
-    val bookmarks: List<Bookmark>
+    val bookmarks: List<Bookmark>,
+    val recordingMode: RecordingMode = RecordingMode.CONTINUOUS,
+    val eventSensitivity: EventSensitivity = EventSensitivity.MEDIUM,
+    val activeEventLabel: String? = null
 )
 
 @Serializable
 data class SettingsUpdatePayload(
     val retentionDays: Int? = null,
     val batteryGuardPercent: Int? = null,
-    val qualityPreset: AudioQualityPreset? = null
+    val qualityPreset: AudioQualityPreset? = null,
+    val recordingMode: RecordingMode? = null,
+    val eventSensitivity: EventSensitivity? = null,
+    val preRollSeconds: Int? = null,
+    val quietHangoverSeconds: Int? = null,
+    val maxEventPartMinutes: Int? = null
 )
 
 @Serializable
@@ -112,7 +147,9 @@ data class ExportRequest(
     val requestId: String,
     val startEpochMs: Long,
     val endEpochMs: Long,
-    val deleteSourceAfterVerifiedAck: Boolean = false
+    val deleteSourceAfterVerifiedAck: Boolean = false,
+    val eventId: String? = null,
+    val eventLabel: String? = null
 ) {
     val requestedDurationMs: Long get() = (endEpochMs - startEpochMs).coerceAtLeast(0L)
 }
@@ -127,7 +164,9 @@ data class TransferManifest(
     val sizeBytes: Long,
     val sha256Hex: String,
     val sourceSegmentIds: List<String>,
-    val mimeType: String = "audio/mp4"
+    val mimeType: String = "audio/mp4",
+    val eventId: String? = null,
+    val eventLabel: String? = null
 )
 
 @Serializable

@@ -65,11 +65,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.wristblackbox.core.billing.EntitlementManager
+import app.wristblackbox.core.event.EventDetector
 import app.wristblackbox.core.model.AudioSegment
 import app.wristblackbox.core.model.Bookmark
 import app.wristblackbox.core.model.EntitlementState
+import app.wristblackbox.core.model.EventSensitivity
 import app.wristblackbox.core.model.GapReason
 import app.wristblackbox.core.model.RecordingGap
+import app.wristblackbox.core.model.RecordingMode
 import app.wristblackbox.core.model.RetentionDays
 import app.wristblackbox.core.model.SettingsUpdatePayload
 import app.wristblackbox.core.model.WatchIndexSnapshot
@@ -87,6 +90,14 @@ private sealed interface TimelineEntry {
 
     data class SegmentEntry(val segment: AudioSegment) : TimelineEntry {
         override val sortTimeMs: Long get() = segment.startEpochMs
+    }
+
+    data class EventGroupEntry(
+        val eventId: String,
+        val eventNumber: Int,
+        val parts: List<AudioSegment>
+    ) : TimelineEntry {
+        override val sortTimeMs: Long get() = parts.maxOfOrNull { it.startEpochMs } ?: 0L
     }
 
     data class GapEntry(val gap: RecordingGap) : TimelineEntry {
@@ -201,6 +212,16 @@ class MainActivity : ComponentActivity() {
                                             selectedTab = 2
                                         }
                                     },
+                                    onExportEvent = { eventId, label, parts ->
+                                        val allAllowed = parts.all {
+                                            EntitlementManager.canExportDuration(it.durationMs, entitlement)
+                                        }
+                                        if (allAllowed) {
+                                            app.syncClient.requestEventExport(eventId, label, parts)
+                                        } else {
+                                            selectedTab = 2
+                                        }
+                                    },
                                     onTogglePin = { seg ->
                                         if (EntitlementManager.canPinSegments(entitlement)) {
                                             app.syncClient.togglePin(seg.id, !seg.pinned)
@@ -240,6 +261,16 @@ class MainActivity : ComponentActivity() {
                                                 SettingsUpdatePayload(batteryGuardPercent = percent)
                                             )
                                         }
+                                    },
+                                    onSelectRecordingMode = { mode ->
+                                        app.syncClient.updateWatchSettings(
+                                            SettingsUpdatePayload(recordingMode = mode)
+                                        )
+                                    },
+                                    onSelectEventSensitivity = { sensitivity ->
+                                        app.syncClient.updateWatchSettings(
+                                            SettingsUpdatePayload(eventSensitivity = sensitivity)
+                                        )
                                     },
                                     onPurchasePro = { app.billingRepository.launchProPurchase(this@MainActivity) },
                                     onRestore = { app.billingRepository.restorePurchases() }
@@ -370,6 +401,7 @@ private fun TimelineTab(
     onRetryExport: () -> Unit,
     onAddBookmark: () -> Unit,
     onExportRange: (Long, Long) -> Unit,
+    onExportEvent: (String, String, List<AudioSegment>) -> Unit,
     onTogglePin: (AudioSegment) -> Unit
 ) {
     val timeFmt = remember { SimpleDateFormat("M월 d일 HH:mm", Locale.KOREA) }
@@ -380,8 +412,17 @@ private fun TimelineTab(
         if (snapshot == null) {
             emptyList()
         } else {
+            val eventGroups = snapshot.segments
+                .filter { !it.eventId.isNullOrBlank() }
+                .groupBy { it.eventId!! }
+            val continuousSegments = snapshot.segments.filter { it.eventId.isNullOrBlank() }
             buildList {
-                snapshot.segments.forEach { add(TimelineEntry.SegmentEntry(it)) }
+                eventGroups.forEach { (eventId, parts) ->
+                    val sortedParts = parts.sortedBy { it.partIndex ?: 1 }
+                    val eventNum = sortedParts.firstOrNull()?.eventNumber ?: 1
+                    add(TimelineEntry.EventGroupEntry(eventId, eventNum, sortedParts))
+                }
+                continuousSegments.forEach { add(TimelineEntry.SegmentEntry(it)) }
                 snapshot.gaps.forEach { add(TimelineEntry.GapEntry(it)) }
                 snapshot.bookmarks.forEach { add(TimelineEntry.BookmarkEntry(it)) }
             }.sortedByDescending { it.sortTimeMs }
@@ -463,6 +504,19 @@ private fun TimelineTab(
                             InfoChip(R.drawable.ic_storage, if (freeMb >= 1024L) String.format(Locale.KOREA, "%.1fGB 여유", freeMb / 1024.0) else "${freeMb}MB 여유", AppColors.TextSecondary)
                             InfoChip(R.drawable.ic_history, "${s.retentionDays}일 보관", AppColors.TextSecondary)
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val modeText = when (s.recordingMode) {
+                            RecordingMode.CONTINUOUS -> "상시 녹음 모드"
+                            RecordingMode.EVENT_TRIGGERED -> {
+                                val active = s.activeEventLabel?.takeIf { it.isNotBlank() }
+                                if (active != null) "이벤트 감지 · $active" else "이벤트 감지 대기"
+                            }
+                        }
+                        InfoChip(
+                            iconRes = R.drawable.ic_mic,
+                            text = modeText,
+                            tint = if (s.recordingMode == RecordingMode.EVENT_TRIGGERED) AppColors.Primary else AppColors.TextSecondary
+                        )
                         if (s.isRecording) {
                             Spacer(modifier = Modifier.height(10.dp))
                             OutlinedButton(
@@ -509,6 +563,34 @@ private fun TimelineTab(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(stringResource(R.string.retry_transfer), color = AppColors.Amber)
                         }
+                    }
+                }
+            }
+        }
+
+        snapshot?.segments?.takeIf { it.isNotEmpty() }?.let { allSegs ->
+            item {
+                val latestEndMs = allSegs.maxOf { it.endEpochMs }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(15, 30, 60).forEach { minutes ->
+                        val label = if (minutes == 60) "최근 1시간" else "최근 ${minutes}분"
+                        FilterChip(
+                            selected = false,
+                            enabled = !isTransferring,
+                            onClick = {
+                                val startMs = (latestEndMs - minutes * 60_000L).coerceAtLeast(0L)
+                                onExportRange(startMs, latestEndMs)
+                            },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = AppColors.Surface,
+                                labelColor = AppColors.TextPrimary
+                            )
+                        )
                     }
                 }
             }
@@ -569,6 +651,7 @@ private fun TimelineTab(
                 items = timelineEntries,
                 key = { entry ->
                     when (entry) {
+                        is TimelineEntry.EventGroupEntry -> "evt_${entry.eventId}"
                         is TimelineEntry.SegmentEntry -> "seg_${entry.segment.id}"
                         is TimelineEntry.GapEntry -> "gap_${entry.gap.id}"
                         is TimelineEntry.BookmarkEntry -> "bm_${entry.bookmark.id}"
@@ -578,20 +661,24 @@ private fun TimelineTab(
                 when (entry) {
                     is TimelineEntry.GapEntry -> {
                         val gap = entry.gap
-                        AccentTimelineCard(accentColor = AppColors.Amber) {
+                        val isSilence = gap.reason == GapReason.SILENCE_SKIPPED
+                        val gapAccent = if (isSilence) AppColors.TextSecondary else AppColors.Amber
+                        val gapIcon = if (isSilence) R.drawable.ic_pause else R.drawable.ic_warning
+                        val gapPrefix = if (isSilence) "무음 대기" else "녹음 공백 · ${gapLabelKo(gap.reason)}"
+                        AccentTimelineCard(accentColor = gapAccent) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_warning),
+                                    painter = painterResource(gapIcon),
                                     contentDescription = null,
-                                    tint = AppColors.Amber,
+                                    tint = gapAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column {
                                     Text(
-                                        text = "녹음 공백 · ${gapLabelKo(gap.reason)}",
+                                        text = gapPrefix,
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = AppColors.Amber
+                                        color = gapAccent
                                     )
                                     Text(
                                         text = "${timeFmt.format(Date(gap.startEpochMs))} ~ ${shortTimeFmt.format(Date(gap.endEpochMs))}",
@@ -635,6 +722,129 @@ private fun TimelineTab(
                                         fontFeatureSettings = "tnum"
                                     )
                                 )
+                            }
+                        }
+                    }
+                    is TimelineEntry.EventGroupEntry -> {
+                        val eventParts = entry.parts
+                        val firstPart = eventParts.first()
+                        val lastPart = eventParts.last()
+                        val totalDurationMin = (eventParts.sumOf { it.durationMs } / 60_000L).coerceAtLeast(1L)
+                        val totalSizeMb = eventParts.sumOf { it.sizeBytes } / (1024.0 * 1024.0)
+                        val baseLabel = EventDetector.formatEventLabel(entry.eventNumber)
+                        val headerTitle = if (eventParts.size > 1) {
+                            "$baseLabel · ${eventParts.size}개 파트 (약 ${totalDurationMin}분)"
+                        } else {
+                            baseLabel
+                        }
+                        val anyPinned = eventParts.any { it.pinned }
+                        val accent = if (anyPinned) AppColors.Emerald else AppColors.Primary
+
+                        AccentTimelineCard(accentColor = accent) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Icon(
+                                        painter = painterResource(if (anyPinned) R.drawable.ic_pin else R.drawable.ic_mic),
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            text = headerTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = AppColors.TextPrimary
+                                        )
+                                        Text(
+                                            text = "${timeFmt.format(Date(firstPart.startEpochMs))} ~ ${shortTimeFmt.format(Date(lastPart.endEpochMs))}",
+                                            style = TextStyle(
+                                                fontSize = 12.sp,
+                                                color = AppColors.TextSecondary,
+                                                fontFeatureSettings = "tnum"
+                                            )
+                                        )
+                                        Text(
+                                            text = String.format(
+                                                Locale.KOREA,
+                                                "약 %d분 · %.1f MB%s",
+                                                totalDurationMin,
+                                                totalSizeMb,
+                                                if (anyPinned) " · 삭제 보호됨" else ""
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = AppColors.TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = { onExportEvent(entry.eventId, baseLabel, eventParts) },
+                                    enabled = !isTransferring,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_download),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (eventParts.size > 1) "전체 가져오기" else "가져오기")
+                                }
+                                if (eventParts.size == 1) {
+                                    IconButton(onClick = { onTogglePin(firstPart) }) {
+                                        Icon(
+                                            painter = painterResource(if (firstPart.pinned || entitlement.isProUnlocked) R.drawable.ic_pin else R.drawable.ic_lock),
+                                            contentDescription = if (firstPart.pinned) "고정 해제" else "고정",
+                                            tint = if (firstPart.pinned) AppColors.Emerald else AppColors.TextSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (eventParts.size > 1) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    eventParts.forEachIndexed { idx, part ->
+                                        val partLabel = EventDetector.formatEventLabel(
+                                            eventNumber = entry.eventNumber,
+                                            partIndex = part.partIndex ?: (idx + 1),
+                                            totalParts = eventParts.size
+                                        )
+                                        val partMin = (part.durationMs / 60_000L).coerceAtLeast(1L)
+                                        val partMb = part.sizeBytes / (1024.0 * 1024.0)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(AppColors.SurfaceVariant, RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = String.format(Locale.KOREA, "%s · %d분 (%.1f MB)", partLabel, partMin, partMb),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = AppColors.TextPrimary
+                                            )
+                                            TextButton(
+                                                onClick = { onExportRange(part.startEpochMs, part.endEpochMs) },
+                                                enabled = !isTransferring
+                                            ) {
+                                                Text("개별 가져오기", fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1050,11 +1260,15 @@ private fun SettingsAndProTab(
     billingStatus: String,
     onSelectRetention: (RetentionDays) -> Unit,
     onSelectBatteryGuard: (Int) -> Unit,
+    onSelectRecordingMode: (RecordingMode) -> Unit,
+    onSelectEventSensitivity: (EventSensitivity) -> Unit,
     onPurchasePro: () -> Unit,
     onRestore: () -> Unit
 ) {
     val currentRetention = snapshot?.retentionDays ?: 1
     val currentBatteryGuard = snapshot?.batteryGuardPercent ?: 15
+    val currentMode = snapshot?.recordingMode ?: RecordingMode.CONTINUOUS
+    val currentSensitivity = snapshot?.eventSensitivity ?: EventSensitivity.MEDIUM
 
     LazyColumn(
         modifier = Modifier
@@ -1132,6 +1346,86 @@ private fun SettingsAndProTab(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(stringResource(R.string.pro_restore), color = AppColors.TextSecondary)
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AppColors.Border, RoundedCornerShape(16.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_mic),
+                            contentDescription = null,
+                            tint = AppColors.Primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "녹음 모드",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = AppColors.TextPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = currentMode == RecordingMode.CONTINUOUS,
+                            onClick = { onSelectRecordingMode(RecordingMode.CONTINUOUS) },
+                            label = { Text("상시 녹음") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AppColors.Primary.copy(alpha = 0.22f),
+                                selectedLabelColor = AppColors.Primary
+                            )
+                        )
+                        FilterChip(
+                            selected = currentMode == RecordingMode.EVENT_TRIGGERED,
+                            onClick = { onSelectRecordingMode(RecordingMode.EVENT_TRIGGERED) },
+                            label = { Text("스마트 이벤트 감지") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AppColors.Primary.copy(alpha = 0.22f),
+                                selectedLabelColor = AppColors.Primary
+                            )
+                        )
+                    }
+                    if (currentMode == RecordingMode.EVENT_TRIGGERED) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "감지 민감도",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                EventSensitivity.LOW to "낮음",
+                                EventSensitivity.MEDIUM to "보통",
+                                EventSensitivity.HIGH to "높음"
+                            ).forEach { (sens, label) ->
+                                FilterChip(
+                                    selected = currentSensitivity == sens,
+                                    onClick = { onSelectEventSensitivity(sens) },
+                                    label = { Text(label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = AppColors.Emerald.copy(alpha = 0.22f),
+                                        selectedLabelColor = AppColors.Emerald
+                                    )
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "프리롤 15초 · 무음 1분 후 자동 종료 · 1시간 단위 분할",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.TextSecondary
+                        )
                     }
                 }
             }
@@ -1280,6 +1574,7 @@ private fun gapLabelKo(reason: GapReason): String = when (reason) {
     GapReason.AUDIO_FOCUS_LOST -> "통화·다른 앱 중단"
     GapReason.SERVICE_RESTARTED -> "앱 재시작 복구"
     GapReason.USER_PAUSED -> "사용자 일시정지"
+    GapReason.SILENCE_SKIPPED -> "무음 대기"
 }
 
 private fun localizeBookmarkLabel(raw: String): String = when {

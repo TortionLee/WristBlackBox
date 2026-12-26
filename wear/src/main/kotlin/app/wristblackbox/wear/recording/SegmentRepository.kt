@@ -8,6 +8,8 @@ import android.os.StatFs
 import app.wristblackbox.core.model.AudioQualityPreset
 import app.wristblackbox.core.model.AudioSegment
 import app.wristblackbox.core.model.Bookmark
+import app.wristblackbox.core.model.EventSensitivity
+import app.wristblackbox.core.model.RecordingMode
 import app.wristblackbox.core.model.GapReason
 import app.wristblackbox.core.model.RecordingGap
 import app.wristblackbox.core.model.RetentionDays
@@ -55,6 +57,8 @@ class SegmentRepository(private val context: Context) {
 
     @Volatile
     private var activeRecordingSegmentId: String? = null
+    @Volatile
+    private var activeEventLabel: String? = null
 
     private val activeTransfers: MutableMap<String, PersistedTransferRecord> = loadTransferLocks()
 
@@ -94,6 +98,35 @@ class SegmentRepository(private val context: Context) {
             prefs.edit().putString("quality_preset", value.name).apply()
             publish()
         }
+
+    var recordingMode: RecordingMode
+        get() {
+            val saved = prefs.getString("recording_mode", RecordingMode.CONTINUOUS.name)
+            return RecordingMode.entries.firstOrNull { it.name == saved } ?: RecordingMode.CONTINUOUS
+        }
+        set(value) {
+            prefs.edit().putString("recording_mode", value.name).apply()
+            publish()
+        }
+
+    var eventSensitivity: EventSensitivity
+        get() {
+            val saved = prefs.getString("event_sensitivity", EventSensitivity.MEDIUM.name)
+            return EventSensitivity.entries.firstOrNull { it.name == saved } ?: EventSensitivity.MEDIUM
+        }
+        set(value) {
+            prefs.edit().putString("event_sensitivity", value.name).apply()
+            publish()
+        }
+
+    var nextEventNumber: Int
+        get() = prefs.getInt("next_event_number", 1).coerceAtLeast(1)
+        set(value) = prefs.edit().putInt("next_event_number", value.coerceAtLeast(1)).apply()
+
+    fun setActiveEventLabel(label: String?) {
+        activeEventLabel = label
+        publish()
+    }
 
     fun newSegmentFile(segmentId: String): File = File(audioDir, "$segmentId.m4a")
 
@@ -168,6 +201,12 @@ class SegmentRepository(private val context: Context) {
         payload.qualityPreset?.let { preset ->
             prefs.edit().putString("quality_preset", preset.name).apply()
         }
+        payload.recordingMode?.let { mode ->
+            prefs.edit().putString("recording_mode", mode.name).apply()
+        }
+        payload.eventSensitivity?.let { sens ->
+            prefs.edit().putString("event_sensitivity", sens.name).apply()
+        }
         runEvictionLocked(_snapshot.value)
     }
 
@@ -176,7 +215,11 @@ class SegmentRepository(private val context: Context) {
         file: File,
         startEpochMs: Long,
         endEpochMs: Long,
-        preset: AudioQualityPreset
+        preset: AudioQualityPreset,
+        eventId: String? = null,
+        eventNumber: Int? = null,
+        partIndex: Int? = null,
+        totalParts: Int? = null
     ): AudioSegment? = synchronized(lock) {
         if (!file.exists() || file.length() < MIN_VALID_SEGMENT_BYTES) {
             runCatching { file.delete() }
@@ -194,7 +237,11 @@ class SegmentRepository(private val context: Context) {
             sizeBytes = file.length(),
             sha256Hex = sha256,
             bitrateBps = preset.bitrateBps,
-            sampleRateHz = preset.sampleRateHz
+            sampleRateHz = preset.sampleRateHz,
+            eventId = eventId,
+            eventNumber = eventNumber,
+            partIndex = partIndex,
+            totalParts = totalParts
         )
         val current = _snapshot.value
         val updated = current.copy(
@@ -254,6 +301,14 @@ class SegmentRepository(private val context: Context) {
     fun setRecordingFlag(isRecording: Boolean) = synchronized(lock) {
         val current = _snapshot.value
         persistLocked(current.copy(isRecording = isRecording, updatedAtEpochMs = System.currentTimeMillis()))
+    }
+
+    fun finalizeEventTotalParts(eventId: String, totalParts: Int) = synchronized(lock) {
+        val current = _snapshot.value
+        val updatedSegments = current.segments.map {
+            if (it.eventId == eventId) it.copy(totalParts = totalParts) else it
+        }
+        persistLocked(current.copy(segments = updatedSegments, updatedAtEpochMs = System.currentTimeMillis()))
     }
 
     fun beginTransfer(requestId: String, segmentIds: List<String>, deleteSourceRequested: Boolean) =
@@ -434,7 +489,10 @@ class SegmentRepository(private val context: Context) {
         usedByAppBytes = base.segments.sumOf { it.sizeBytes },
         retentionDays = retentionDays.days,
         batteryGuardPercent = batteryGuardPercent,
-        qualityPreset = qualityPreset
+        qualityPreset = qualityPreset,
+        recordingMode = recordingMode,
+        eventSensitivity = eventSensitivity,
+        activeEventLabel = activeEventLabel
     )
 
     private fun loadOrEmpty(): WatchIndexSnapshot = runCatching {

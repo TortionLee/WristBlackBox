@@ -3,6 +3,7 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Small centered solid dot (radius 3dp / diameter 6dp) for calm Wear OS status bar tinting -->
     <path
         android:fillColor="#FFFFFFFF"
         android:pathData="M12,9a3,3 0,1 0,0 6a3,3 0,1 0,0 -6z" />

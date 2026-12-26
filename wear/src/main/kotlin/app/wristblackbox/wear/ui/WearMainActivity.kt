@@ -63,6 +63,7 @@ import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
+import app.wristblackbox.core.model.RecordingMode
 import app.wristblackbox.wear.R
 import app.wristblackbox.wear.WristBlackBoxWearApp
 import app.wristblackbox.wear.recording.RecordingService
@@ -135,6 +136,8 @@ class WearMainActivity : ComponentActivity() {
                         }
                         else -> ControlScreen(
                             isRecording = snapshot.isRecording,
+                            recordingMode = snapshot.recordingMode,
+                            activeEventLabel = snapshot.activeEventLabel,
                             retentionDays = snapshot.retentionDays,
                             batteryPercent = snapshot.batteryPercent,
                             batteryGuardPercent = snapshot.batteryGuardPercent,
@@ -282,6 +285,8 @@ private fun PermissionScreen(onGrant: () -> Unit) {
 @Composable
 private fun ControlScreen(
     isRecording: Boolean,
+    recordingMode: RecordingMode,
+    activeEventLabel: String?,
     retentionDays: Int,
     batteryPercent: Int,
     batteryGuardPercent: Int,
@@ -339,12 +344,15 @@ private fun ControlScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        val statusText = when {
+            isRecording && recordingMode == RecordingMode.EVENT_TRIGGERED ->
+                activeEventLabel ?: "이벤트 대기"
+            isRecording -> formatElapsed(elapsedSec)
+            recordingMode == RecordingMode.EVENT_TRIGGERED -> "이벤트 대기 준비"
+            else -> stringResource(R.string.status_idle)
+        }
         Text(
-            text = if (isRecording) {
-                formatElapsed(elapsedSec)
-            } else {
-                stringResource(R.string.status_idle)
-            },
+            text = statusText,
             style = TextStyle(
                 fontSize = if (isRecording) 18.sp else 13.sp,
                 fontWeight = FontWeight.Bold,

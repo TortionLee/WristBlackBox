@@ -60,6 +60,9 @@ required_files = [
     "docs/privacy-policy.html",
     "docs/05_Cloud_First_GitHub_Guide_KO.md",
     "docs/06_v1.2_Commercial_Audit_Report_KO.md",
+    "docs/08_v1.4_SmartEvents_Summary_KO.md",
+    "core/src/main/kotlin/app/wristblackbox/core/event/EventDetector.kt",
+    "wear/src/main/kotlin/app/wristblackbox/wear/recording/AacPcmEncoder.kt",
 ]
 for rel in required_files:
     check(f"Exists: {rel}", (ROOT / rel).is_file(), "Missing file")
@@ -194,6 +197,32 @@ check("Sim: RingBuffer protects pinned, locked & bookmarked", evicted == ["old_f
 
 h = hashlib.sha256(b"hello").hexdigest()
 check("Sim: SHA-256 test vector matches Kotlin unit test", h == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+
+# 11. v1.4 Smart Event-Triggered Recording & Bundled Export guards
+models_kt = (ROOT / "core/src/main/kotlin/app/wristblackbox/core/model/Models.kt").read_text(encoding="utf-8")
+event_kt = (ROOT / "core/src/main/kotlin/app/wristblackbox/core/event/EventDetector.kt").read_text(encoding="utf-8")
+encoder_kt = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/recording/AacPcmEncoder.kt").read_text(encoding="utf-8")
+wear_ui = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/ui/WearMainActivity.kt").read_text(encoding="utf-8")
+
+check("Models has RecordingMode & EventSensitivity", "enum class RecordingMode" in models_kt and "enum class EventSensitivity" in models_kt)
+check("Models has GapReason.SILENCE_SKIPPED", "SILENCE_SKIPPED" in models_kt)
+check("EventDetector has PreRollBuffer (15s default)", "class PreRollBuffer" in event_kt and "DEFAULT_PRE_ROLL_SECONDS = 15" in event_kt)
+check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "60L * 60_000L" in event_kt)
+check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
+check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
+check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
+check("Version bumped to 1.4.0", 'versionName = "1.4.0"' in wear_gradle and 'versionName = "1.4.0"' in mobile_gradle)
+check("PhoneSyncClient has 120s export timeout", "120_000L" in phone_sync)
+check("PhoneSyncClient has requestEventExport", "fun requestEventExport(" in phone_sync)
+check("Mobile MainActivity has EventGroupEntry & quick presets", "EventGroupEntry" in main_act and "최근 1시간" in main_act and "전체 가져오기" in main_act)
+check("Mobile MainActivity maps SILENCE_SKIPPED to KO", 'GapReason.SILENCE_SKIPPED -> "무음 대기"' in main_act)
+check("Mobile MainActivity has mode & sensitivity chips", "스마트 이벤트 감지" in main_act and "감지 민감도" in main_act)
+check("WearMainActivity shows event mode badge", "이벤트" in wear_ui)
+
+# Check no raw English enum names leaked inside Kotlin UI string literals
+for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:
+    for forbidden in ['"EVENT_TRIGGERED"', '"CONTINUOUS"', '"SILENCE_SKIPPED"', '"AUDIO_FOCUS_LOST"', '"BATTERY_GUARD_STOPPED"']:
+        check(f"No raw enum {forbidden} in {ui_name}", forbidden not in ui_text)
 
 print(f"\nSUMMARY: {len(passed)} passed, {len(failures)} failed")
 if failures:

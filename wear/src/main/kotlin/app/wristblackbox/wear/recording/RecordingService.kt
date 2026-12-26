@@ -1,6 +1,7 @@
 package app.wristblackbox.wear.recording
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,15 +13,21 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import app.wristblackbox.core.event.EventDetector
+import app.wristblackbox.core.event.EventDetectorAction
+import app.wristblackbox.core.event.PreRollBuffer
 import app.wristblackbox.core.model.AudioQualityPreset
 import app.wristblackbox.core.model.GapReason
+import app.wristblackbox.core.model.RecordingMode
 import app.wristblackbox.wear.R
 import app.wristblackbox.wear.WristBlackBoxWearApp
 import app.wristblackbox.wear.ui.WearMainActivity
@@ -37,12 +44,11 @@ import java.util.UUID
 
 /**
  * Transparent standalone Wear OS microphone recording foreground service.
- * - Verifies RECORD_AUDIO permission before starting MediaRecorder.
- * - Rotates AAC-LC .m4a segments every 5 minutes to protect against sudden power loss.
- * - Detects phone call / audio focus interruptions and records explicit gap timestamps + reasons.
- * - Stops gracefully when battery falls below the user's Battery Guard threshold.
- * - Cleans up 0-byte / corrupt files on short stops or RuntimeException.
- * - Displays an unmistakable ongoing notification with Bookmark and Stop actions.
+ * Supports two user-selectable modes:
+ * - CONTINUOUS: 5-minute rotating AAC-LC .m4a chunks (MediaRecorder).
+ * - EVENT_TRIGGERED: 15s RAM pre-roll + RMS/dBFS trigger + 60s quiet hangover + 60m part split
+ *   using AudioRecord (16kHz mono PCM16) + AacPcmEncoder (MediaCodec/MediaMuxer).
+ * Keeps calm minimal dot ongoing notification (ic_stat_recording_dot, IMPORTANCE_LOW, silent).
  */
 class RecordingService : Service() {
 
@@ -52,12 +58,26 @@ class RecordingService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var focusRequest: AudioFocusRequest? = null
 
+    private var activeMode: RecordingMode = RecordingMode.CONTINUOUS
+    private var rotationJob: Job? = null
+    private var eventJob: Job? = null
+
+    // CONTINUOUS mode fields
     private var recorder: MediaRecorder? = null
     private var activeSegmentId: String? = null
     private var activeSegmentFile: File? = null
     private var activeSegmentStartMs: Long = 0L
     private var activePreset: AudioQualityPreset = AudioQualityPreset.STANDARD_64K
-    private var rotationJob: Job? = null
+
+    // EVENT_TRIGGERED mode fields
+    @Volatile
+    private var eventAudioPausedByFocus = false
+    private var activeEncoder: AacPcmEncoder? = null
+    private var activeEventSegId: String? = null
+    private var activeEventSegFile: File? = null
+    private var activeEventPartStartMs: Long = 0L
+    private var silenceGapStartMs: Long? = null
+
     private var gapStartMs: Long? = null
     private var gapReasonNote: String = ""
 
@@ -65,30 +85,38 @@ class RecordingService : Service() {
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS -> {
-                if (recorder != null) {
-                    gapStartMs = System.currentTimeMillis()
-                    gapReasonNote = if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                        "AUDIOFOCUS_LOSS_TRANSIENT"
-                    } else {
-                        "AUDIOFOCUS_LOSS"
+                gapStartMs = System.currentTimeMillis()
+                gapReasonNote = if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    "AUDIOFOCUS_LOSS_TRANSIENT"
+                } else {
+                    "AUDIOFOCUS_LOSS"
+                }
+                if (activeMode == RecordingMode.CONTINUOUS) {
+                    if (recorder != null) {
+                        finalizeCurrentSegment()
+                        repository.setRecordingFlag(false)
                     }
-                    finalizeCurrentSegment()
-                    repository.setRecordingFlag(false)
+                } else {
+                    eventAudioPausedByFocus = true
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 val gs = gapStartMs
-                if (gs != null && recorder == null) {
+                if (gs != null) {
                     repository.recordGap(gs, System.currentTimeMillis(), GapReason.AUDIO_FOCUS_LOST, gapReasonNote)
                     gapStartMs = null
                     gapReasonNote = ""
-                    if (hasRecordPermission()) {
-                        startNewSegment()
-                    } else {
-                        val now = System.currentTimeMillis()
-                        repository.recordGap(now, now, GapReason.PERMISSION_REVOKED, "Permission lost during focus gap")
-                        stopRecordingAndSelf()
-                    }
+                }
+                if (!hasRecordPermission()) {
+                    val now = System.currentTimeMillis()
+                    repository.recordGap(now, now, GapReason.PERMISSION_REVOKED, "Permission lost during focus gap")
+                    stopRecordingAndSelf()
+                    return@OnAudioFocusChangeListener
+                }
+                if (activeMode == RecordingMode.CONTINUOUS) {
+                    if (recorder == null) startNewSegment()
+                } else {
+                    eventAudioPausedByFocus = false
                 }
             }
         }
@@ -119,11 +147,17 @@ class RecordingService : Service() {
                     return START_NOT_STICKY
                 }
                 startForegroundCompat()
-                if (rotationJob == null) {
+                if (rotationJob == null && eventJob == null) {
+                    activeMode = repository.recordingMode
                     acquireWakeLock()
                     requestAudioFocus()
-                    startNewSegment()
-                    startRotationLoop()
+                    if (activeMode == RecordingMode.EVENT_TRIGGERED) {
+                        startEventTriggeredLoop()
+                    } else {
+                        repository.setActiveEventLabel(null)
+                        startNewSegment()
+                        startRotationLoop()
+                    }
                 }
                 return START_STICKY
             }
@@ -183,6 +217,210 @@ class RecordingService : Service() {
                     startNewSegment()
                 }
             }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startEventTriggeredLoop() {
+        eventJob = serviceScope.launch {
+            val sampleRate = PreRollBuffer.DEFAULT_SAMPLE_RATE_HZ
+            val minBufBytes = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(sampleRate / 5 * 2)
+
+            val audioRecord = try {
+                AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBufBytes * 2
+                )
+            } catch (_: Exception) {
+                val now = System.currentTimeMillis()
+                repository.recordGap(now, now, GapReason.SERVICE_RESTARTED, "AudioRecord init failed")
+                stopRecordingAndSelf()
+                return@launch
+            }
+
+            val preRoll = PreRollBuffer(sampleRate, PreRollBuffer.DEFAULT_PRE_ROLL_SECONDS)
+            val detector = EventDetector(
+                sensitivity = repository.eventSensitivity,
+                initialNextEventNumber = repository.nextEventNumber
+            )
+            val frameBuf = ShortArray(sampleRate / 10) // 100 ms frames
+            var lastHealthCheckMs = System.currentTimeMillis()
+            silenceGapStartMs = System.currentTimeMillis()
+
+            repository.setRecordingFlag(true)
+            repository.setActiveEventLabel("이벤트 대기")
+
+            try {
+                audioRecord.startRecording()
+                while (isActive) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastHealthCheckMs >= CHECK_INTERVAL_MS) {
+                        lastHealthCheckMs = now
+                        detector.sensitivity = repository.eventSensitivity
+                        if (!hasRecordPermission()) {
+                            repository.recordGap(now, now, GapReason.PERMISSION_REVOKED, "Permission revoked")
+                            break
+                        }
+                        val battery = repository.getCurrentBatteryPercent()
+                        if (battery <= repository.batteryGuardPercent) {
+                            repository.recordGap(now, now, GapReason.BATTERY_GUARD_STOPPED, "Battery $battery%")
+                            break
+                        }
+                        if (repository.getFreeStorageBytes() < MIN_CRITICAL_FREE_BYTES) {
+                            repository.runEvictionAndPublish()
+                            if (repository.getFreeStorageBytes() < MIN_CRITICAL_FREE_BYTES) {
+                                repository.recordGap(now, now, GapReason.STORAGE_LIMIT_EMERGENCY_STOP)
+                                break
+                            }
+                        }
+                    }
+
+                    if (eventAudioPausedByFocus) {
+                        if (detector.isEventActive) {
+                            val closed = detector.forceClose(now)
+                            if (closed != null) {
+                                finalizeEventPart(closed.eventId, closed.eventNumber, closed.lastPartIndex, closed.lastPartIndex)
+                                repository.finalizeEventTotalParts(closed.eventId, closed.lastPartIndex)
+                            }
+                            repository.setActiveEventLabel("일시중지")
+                        }
+                        delay(150L)
+                        continue
+                    }
+
+                    val read = audioRecord.read(frameBuf, 0, frameBuf.size)
+                    if (read <= 0) {
+                        delay(20L)
+                        continue
+                    }
+
+                    when (val action = detector.processFrame(frameBuf, read, now)) {
+                        EventDetectorAction.None -> {
+                            if (detector.isEventActive) {
+                                activeEncoder?.writePcm(frameBuf, read)
+                            } else {
+                                preRoll.write(frameBuf, read)
+                            }
+                        }
+                        is EventDetectorAction.StartEvent -> {
+                            repository.nextEventNumber = action.eventNumber + 1
+                            silenceGapStartMs?.let { gs ->
+                                if (now - gs >= 2_000L) {
+                                    repository.recordGap(gs, now, GapReason.SILENCE_SKIPPED)
+                                }
+                            }
+                            silenceGapStartMs = null
+
+                            val label = EventDetector.formatEventLabel(action.eventNumber, action.partIndex, null)
+                            repository.setActiveEventLabel(label)
+                            val preRollData = preRoll.snapshot()
+                            val partStart = (now - (preRollData.size * 1000L / sampleRate)).coerceAtLeast(0L)
+                            startEventPart(partStart)
+                            if (preRollData.isNotEmpty()) {
+                                activeEncoder?.writePcm(preRollData)
+                            }
+                            activeEncoder?.writePcm(frameBuf, read)
+                            preRoll.clear()
+                        }
+                        is EventDetectorAction.SplitNextPart -> {
+                            finalizeEventPart(action.eventId, action.eventNumber, action.previousPartIndex, null)
+                            val label = EventDetector.formatEventLabel(action.eventNumber, action.nextPartIndex, null)
+                            repository.setActiveEventLabel(label)
+                            startEventPart(now)
+                            activeEncoder?.writePcm(frameBuf, read)
+                        }
+                        is EventDetectorAction.CloseEvent -> {
+                            finalizeEventPart(action.eventId, action.eventNumber, action.lastPartIndex, action.lastPartIndex)
+                            repository.finalizeEventTotalParts(action.eventId, action.lastPartIndex)
+                            repository.setActiveEventLabel("이벤트 대기")
+                            silenceGapStartMs = now
+                            preRoll.clear()
+                            preRoll.write(frameBuf, read)
+                        }
+                    }
+                }
+
+                // Graceful close on service stop
+                val endNow = System.currentTimeMillis()
+                detector.forceClose(endNow)?.let { closed ->
+                    finalizeEventPart(closed.eventId, closed.eventNumber, closed.lastPartIndex, closed.lastPartIndex)
+                    repository.finalizeEventTotalParts(closed.eventId, closed.lastPartIndex)
+                }
+                silenceGapStartMs?.let { gs ->
+                    if (endNow - gs >= 2_000L) {
+                        repository.recordGap(gs, endNow, GapReason.SILENCE_SKIPPED)
+                    }
+                }
+                silenceGapStartMs = null
+            } finally {
+                runCatching { audioRecord.stop() }
+                runCatching { audioRecord.release() }
+                repository.setActiveEventLabel(null)
+                stopRecordingAndSelf()
+            }
+        }
+    }
+
+    private fun startEventPart(startEpochMs: Long) {
+        val segId = UUID.randomUUID().toString()
+        val file = repository.newSegmentFile(segId)
+        val enc = AacPcmEncoder(
+            outputFile = file,
+            sampleRateHz = PreRollBuffer.DEFAULT_SAMPLE_RATE_HZ,
+            bitrateBps = AudioQualityPreset.STANDARD_64K.bitrateBps
+        )
+        if (enc.start()) {
+            activeEncoder = enc
+            activeEventSegId = segId
+            activeEventSegFile = file
+            activeEventPartStartMs = startEpochMs
+            repository.setActiveRecordingSegmentId(segId)
+        } else {
+            runCatching { file.delete() }
+            activeEncoder = null
+            activeEventSegId = null
+            activeEventSegFile = null
+        }
+    }
+
+    private fun finalizeEventPart(
+        eventId: String,
+        eventNumber: Int,
+        partIndex: Int,
+        totalParts: Int?
+    ) {
+        val enc = activeEncoder ?: return
+        val segId = activeEventSegId
+        val file = activeEventSegFile
+        val startMs = activeEventPartStartMs
+
+        activeEncoder = null
+        activeEventSegId = null
+        activeEventSegFile = null
+        repository.setActiveRecordingSegmentId(null)
+
+        val ok = enc.stopAndFinalize()
+        if (ok && segId != null && file != null) {
+            repository.registerCompletedSegment(
+                segmentId = segId,
+                file = file,
+                startEpochMs = startMs,
+                endEpochMs = System.currentTimeMillis(),
+                preset = AudioQualityPreset.STANDARD_64K,
+                eventId = eventId,
+                eventNumber = eventNumber,
+                partIndex = partIndex,
+                totalParts = totalParts
+            )
+        } else if (file != null) {
+            runCatching { file.delete() }
         }
     }
 
@@ -254,7 +492,6 @@ class RecordingService : Service() {
         try {
             rec.stop()
         } catch (_: RuntimeException) {
-            // Very short recording or hardware stop error leaves an invalid MP4 container
             stopSucceeded = false
         } finally {
             runCatching { rec.release() }
@@ -285,8 +522,11 @@ class RecordingService : Service() {
     private fun stopRecordingAndSelf() {
         rotationJob?.cancel()
         rotationJob = null
+        eventJob?.cancel()
+        eventJob = null
         finalizeCurrentSegment()
         flushOpenGapIfAny()
+        repository.setActiveEventLabel(null)
         repository.setRecordingFlag(false)
         abandonAudioFocus()
         releaseWakeLock()
@@ -377,8 +617,11 @@ class RecordingService : Service() {
     override fun onDestroy() {
         rotationJob?.cancel()
         rotationJob = null
+        eventJob?.cancel()
+        eventJob = null
         finalizeCurrentSegment()
         flushOpenGapIfAny()
+        repository.setActiveEventLabel(null)
         repository.setRecordingFlag(false)
         abandonAudioFocus()
         releaseWakeLock()
@@ -395,9 +638,9 @@ class RecordingService : Service() {
         const val ACTION_STOP = "app.wristblackbox.wear.ACTION_STOP"
         const val ACTION_BOOKMARK = "app.wristblackbox.wear.ACTION_BOOKMARK"
 
-        private const val SEGMENT_DURATION_MS = 5L * 60L * 1000L // 5-minute rotating chunks
+        private const val SEGMENT_DURATION_MS = 5L * 60L * 1000L
         private const val CHECK_INTERVAL_MS = 15L * 1000L
-        private const val MIN_CRITICAL_FREE_BYTES = 120L * 1024L * 1024L // 120 MB emergency stop
-        private const val MAX_WAKELOCK_MS = 12L * 60L * 60L * 1000L // 12h safety timeout
+        private const val MIN_CRITICAL_FREE_BYTES = 120L * 1024L * 1024L
+        private const val MAX_WAKELOCK_MS = 12L * 60L * 60L * 1000L
     }
 }

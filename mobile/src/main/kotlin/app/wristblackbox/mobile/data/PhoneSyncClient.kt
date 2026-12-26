@@ -2,6 +2,7 @@ package app.wristblackbox.mobile.data
 
 import android.content.Context
 import android.util.Log
+import app.wristblackbox.core.model.AudioSegment
 import app.wristblackbox.core.model.ExportRequest
 import app.wristblackbox.core.model.SettingsUpdatePayload
 import app.wristblackbox.core.model.TransferAck
@@ -60,6 +61,9 @@ class PhoneSyncClient(
     private val pendingManifests = mutableMapOf<String, TransferManifest>()
     private val pendingChannels = mutableMapOf<String, ChannelClient.Channel>()
     private val inFlightRequests = mutableMapOf<String, ExportRequest>()
+    private val exportQueue = ArrayDeque<ExportRequest>()
+    private var batchTotalParts = 0
+    private var batchCompletedParts = 0
 
     private var indexTimeoutJob: Job? = null
     private var exportTimeoutJob: Job? = null
@@ -134,6 +138,42 @@ class PhoneSyncClient(
         sendExportRequest(request)
     }
 
+    fun requestEventExport(eventId: String, eventLabel: String, parts: List<AudioSegment>) {
+        if (parts.isEmpty()) return
+        val sorted = parts.sortedBy { it.partIndex ?: 1 }
+        synchronized(lock) {
+            exportQueue.clear()
+            batchTotalParts = sorted.size
+            batchCompletedParts = 0
+            sorted.forEachIndexed { idx, seg ->
+                val partLabel = if (sorted.size > 1) "$eventLabel-${idx + 1}" else eventLabel
+                exportQueue.addLast(
+                    ExportRequest(
+                        requestId = UUID.randomUUID().toString(),
+                        startEpochMs = seg.startEpochMs,
+                        endEpochMs = seg.endEpochMs,
+                        eventId = eventId,
+                        eventLabel = partLabel
+                    )
+                )
+            }
+        }
+        startNextQueuedExport()
+    }
+
+    private fun startNextQueuedExport() {
+        val next = synchronized(lock) {
+            if (exportQueue.isEmpty()) {
+                batchTotalParts = 0
+                batchCompletedParts = 0
+                null
+            } else {
+                exportQueue.removeFirst()
+            }
+        } ?: return
+        sendExportRequest(next)
+    }
+
     fun retryLastExport() {
         val failed = _lastFailedRequest.value ?: return
         val retryRequest = failed.copy(requestId = UUID.randomUUID().toString())
@@ -160,7 +200,8 @@ class PhoneSyncClient(
                     DataLayerProtocol.PATH_REQUEST_EXPORT,
                     DataLayerProtocol.json.encodeToString(request).toByteArray()
                 ).await()
-                _syncStatus.value = "워치에서 선택 구간을 추출하는 중..."
+                val batchNote = if (batchTotalParts > 1) " (${batchCompletedParts + 1}/$batchTotalParts 파트)" else ""
+                _syncStatus.value = "워치에서 선택 구간을 추출하는 중$batchNote..."
                 exportTimeoutJob = scope.launch {
                     delay(EXPORT_TIMEOUT_MS)
                     if (_isTransferring.value) {
@@ -382,7 +423,15 @@ class PhoneSyncClient(
             }
         } finally {
             exportTimeoutJob?.cancel()
-            _isTransferring.value = false
+            val hasMore = synchronized(lock) {
+                if (batchTotalParts > 0) batchCompletedParts += 1
+                exportQueue.isNotEmpty()
+            }
+            if (hasMore) {
+                startNextQueuedExport()
+            } else {
+                _isTransferring.value = false
+            }
         }
     }
 
@@ -394,6 +443,6 @@ class PhoneSyncClient(
     companion object {
         private const val TAG = "WBB_SYNC"
         private const val INDEX_TIMEOUT_MS = 10_000L
-        private const val EXPORT_TIMEOUT_MS = 30_000L
+        private const val EXPORT_TIMEOUT_MS = 120_000L
     }
 }
