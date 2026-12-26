@@ -1,5 +1,6 @@
 package app.wristblackbox.wear.sync
 
+import android.util.Log
 import app.wristblackbox.core.model.ExportRequest
 import app.wristblackbox.core.model.SettingsUpdatePayload
 import app.wristblackbox.core.model.TransferAck
@@ -23,8 +24,9 @@ import java.io.File
 
 /**
  * Handles metadata-only sync, remote settings updates, and selective on-demand clip streaming.
- * Uses persistent transfer locks inside SegmentRepository so original watch files remain locked
- * across service recreation until a SHA-256 VERIFIED_OK ACK arrives.
+ * - Always logs step-by-step sync events under tag "WBB_SYNC".
+ * - Always replies to PATH_REQUEST_INDEX even when 0 segments exist.
+ * - Immediately reports export errors via PATH_EXPORT_ERROR so the phone never hangs.
  */
 class WearDataLayerService : WearableListenerService() {
 
@@ -35,12 +37,11 @@ class WearDataLayerService : WearableListenerService() {
         val app = application as WristBlackBoxWearApp
         val repo = app.segmentRepository
         val nodeId = messageEvent.sourceNodeId
+        Log.d(TAG, "onMessageReceived path=${messageEvent.path} from=$nodeId bytes=${messageEvent.data.size}")
 
         when (messageEvent.path) {
             DataLayerProtocol.PATH_REQUEST_INDEX -> {
-                scope.launch {
-                    sendIndexSnapshot(nodeId)
-                }
+                scope.launch { sendIndexSnapshot(nodeId) }
             }
 
             DataLayerProtocol.PATH_REQUEST_EXPORT -> {
@@ -49,7 +50,12 @@ class WearDataLayerService : WearableListenerService() {
                         DataLayerProtocol.json.decodeFromString<ExportRequest>(
                             messageEvent.data.decodeToString()
                         )
-                    }.getOrNull() ?: return@launch
+                    }.onFailure {
+                        Log.e(TAG, "Failed to decode ExportRequest", it)
+                    }.getOrNull() ?: run {
+                        sendExportError(nodeId, "요청 형식을 읽지 못했습니다.")
+                        return@launch
+                    }
                     handleExportRequest(nodeId, request)
                 }
             }
@@ -59,7 +65,10 @@ class WearDataLayerService : WearableListenerService() {
                     DataLayerProtocol.json.decodeFromString<TransferAck>(
                         messageEvent.data.decodeToString()
                     )
+                }.onFailure {
+                    Log.e(TAG, "Failed to decode TransferAck", it)
                 }.getOrNull() ?: return
+                Log.d(TAG, "Received ACK requestId=${ack.requestId} status=${ack.status}")
                 repo.completeTransferWithAck(ack)
             }
 
@@ -73,7 +82,7 @@ class WearDataLayerService : WearableListenerService() {
             }
 
             DataLayerProtocol.PATH_REMOTE_BOOKMARK -> {
-                val label = messageEvent.data.decodeToString().ifBlank { "Bookmark" }
+                val label = messageEvent.data.decodeToString().ifBlank { "북마크" }
                 repo.addBookmark(label = label)
                 scope.launch { sendIndexSnapshot(nodeId) }
             }
@@ -83,6 +92,8 @@ class WearDataLayerService : WearableListenerService() {
                     DataLayerProtocol.json.decodeFromString<SettingsUpdatePayload>(
                         messageEvent.data.decodeToString()
                     )
+                }.onFailure {
+                    Log.e(TAG, "Failed to decode SettingsUpdatePayload", it)
                 }.getOrNull() ?: return
                 repo.applySettingsUpdate(payload)
                 scope.launch { sendIndexSnapshot(nodeId) }
@@ -93,10 +104,29 @@ class WearDataLayerService : WearableListenerService() {
     private suspend fun sendIndexSnapshot(nodeId: String) {
         val repo = (application as WristBlackBoxWearApp).segmentRepository
         runCatching {
-            val payload = DataLayerProtocol.json.encodeToString(repo.snapshot.value)
+            val snap = repo.snapshot.value
+            val bytes = DataLayerProtocol.json.encodeToString(snap).toByteArray()
+            Log.d(TAG, "Sending index snapshot to=$nodeId segments=${snap.segments.size} bytes=${bytes.size}")
+            if (bytes.size > 90_000) {
+                Log.w(TAG, "Snapshot payload large (${bytes.size} bytes); approaching MessageClient limit")
+            }
             Wearable.getMessageClient(this@WearDataLayerService)
-                .sendMessage(nodeId, DataLayerProtocol.PATH_INDEX_SNAPSHOT, payload.toByteArray())
+                .sendMessage(nodeId, DataLayerProtocol.PATH_INDEX_SNAPSHOT, bytes)
                 .await()
+            Log.d(TAG, "Index snapshot sent OK")
+        }.onFailure {
+            Log.e(TAG, "Failed to send index snapshot to=$nodeId", it)
+        }
+    }
+
+    private suspend fun sendExportError(nodeId: String, messageKo: String) {
+        Log.w(TAG, "Sending export error to=$nodeId: $messageKo")
+        runCatching {
+            Wearable.getMessageClient(this@WearDataLayerService)
+                .sendMessage(nodeId, DataLayerProtocol.PATH_EXPORT_ERROR, messageKo.toByteArray())
+                .await()
+        }.onFailure {
+            Log.e(TAG, "Failed to send export error message", it)
         }
     }
 
@@ -108,8 +138,14 @@ class WearDataLayerService : WearableListenerService() {
                 requestedStartEpochMs = request.startEpochMs,
                 requestedEndEpochMs = request.endEpochMs
             )
-        }.getOrNull() ?: return
-        if (plan.slices.isEmpty()) return
+        }.onFailure {
+            Log.e(TAG, "buildSlicePlan failed", it)
+        }.getOrNull()
+
+        if (plan == null || plan.slices.isEmpty()) {
+            sendExportError(nodeId, "선택한 구간에 저장된 녹음 파일이 없습니다.")
+            return
+        }
 
         val segmentIds = plan.slices.map { it.segment.id }.distinct()
         repo.beginTransfer(
@@ -123,6 +159,7 @@ class WearDataLayerService : WearableListenerService() {
         if (!extracted) {
             repo.failTransfer(request.requestId)
             runCatching { outFile.delete() }
+            sendExportError(nodeId, "오디오 구간을 추출하지 못했습니다. (파일 손상 또는 녹음 중)")
             return
         }
 
@@ -130,6 +167,7 @@ class WearDataLayerService : WearableListenerService() {
         if (sha256 == null) {
             repo.failTransfer(request.requestId)
             runCatching { outFile.delete() }
+            sendExportError(nodeId, "오디오 파일 무결성 값을 계산하지 못했습니다.")
             return
         }
 
@@ -147,6 +185,7 @@ class WearDataLayerService : WearableListenerService() {
         try {
             repo.attachTransferManifest(manifest)
             val msgClient = Wearable.getMessageClient(this)
+            Log.d(TAG, "Sending manifest requestId=${request.requestId} bytes=${manifest.sizeBytes}")
             msgClient.sendMessage(
                 nodeId,
                 DataLayerProtocol.PATH_EXPORT_MANIFEST,
@@ -161,8 +200,11 @@ class WearDataLayerService : WearableListenerService() {
             outFile.inputStream().buffered().use { input ->
                 outStream.use { output -> input.copyTo(output) }
             }
-        } catch (_: Exception) {
+            Log.d(TAG, "Channel stream finished requestId=${request.requestId}")
+        } catch (e: Exception) {
+            Log.e(TAG, "Export channel failed requestId=${request.requestId}", e)
             repo.failTransfer(request.requestId)
+            sendExportError(nodeId, "오디오 전송 중 연결이 끊어졌습니다.")
         } finally {
             runCatching { outFile.delete() }
         }
@@ -171,5 +213,9 @@ class WearDataLayerService : WearableListenerService() {
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "WBB_SYNC"
     }
 }
