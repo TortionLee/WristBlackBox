@@ -97,7 +97,7 @@ class CoreDomainTest {
         assertEquals(300_000L, plan.slices[1].offsetEndMs)
         assertEquals(0L, plan.slices[2].offsetStartMs)
         assertEquals(100_000L, plan.slices[2].offsetEndMs)
-        assertEquals(580_000L, plan.totalDurationMs)
+        assertEquals(580_000L, plan.totalAudioDurationMs)
     }
 
     @Test
@@ -105,7 +105,7 @@ class CoreDomainTest {
         val segments = listOf(seg("s1", 0L, 300_000L, 2))
         val plan = TimeRangeSlicer().buildSlicePlan(segments, 400_000L, 500_000L)
         assertTrue(plan.slices.isEmpty())
-        assertEquals(0L, plan.totalDurationMs)
+        assertEquals(0L, plan.totalAudioDurationMs)
     }
 
     @Test(expected = IllegalArgumentException::class)
