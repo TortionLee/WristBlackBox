@@ -173,6 +173,11 @@ class EventDetector(
         return EventDetectorAction.None
     }
 
+    fun resetDebounce() {
+        accumulatedLoudMs = 0L
+        lastFrameEpochMs = null
+    }
+
     fun forceClose(nowEpochMs: Long = System.currentTimeMillis()): EventDetectorAction.CloseEvent? {
         val eventId = activeEventId ?: return null
         val eventNum = activeEventNumber ?: return null

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.MediaPlayer
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -209,16 +210,16 @@ class MainActivity : ComponentActivity() {
                                         if (EntitlementManager.canExportDuration(durationMs, entitlement)) {
                                             app.syncClient.requestSelectiveExport(startMs, endMs)
                                         } else {
+                                            Toast.makeText(this@MainActivity, "15분 초과 구간 추출은 Pro 전용입니다.", Toast.LENGTH_SHORT).show()
                                             selectedTab = 2
                                         }
                                     },
                                     onExportEvent = { eventId, label, parts ->
-                                        val allAllowed = parts.all {
-                                            EntitlementManager.canExportDuration(it.durationMs, entitlement)
-                                        }
-                                        if (allAllowed) {
+                                        val totalDurationMs = parts.sumOf { it.durationMs }
+                                        if (EntitlementManager.canExportDuration(totalDurationMs, entitlement)) {
                                             app.syncClient.requestEventExport(eventId, label, parts)
                                         } else {
+                                            Toast.makeText(this@MainActivity, "15분 초과 이벤트 일괄 추출은 Pro 전용입니다.", Toast.LENGTH_SHORT).show()
                                             selectedTab = 2
                                         }
                                     },
@@ -1166,14 +1167,21 @@ private fun ImportedClipsTab(
                                             runCatching {
                                                 mp.setDataSource(file.absolutePath)
                                                 mp.setOnCompletionListener { releasePlayer() }
-                                                mp.prepare()
-                                                totalDurationMs = mp.duration.toLong()
-                                                mp.start()
+                                                mp.setOnErrorListener { _, _, _ ->
+                                                    releasePlayer()
+                                                    true
+                                                }
+                                                mp.setOnPreparedListener { ready ->
+                                                    totalDurationMs = ready.duration.toLong()
+                                                    ready.start()
+                                                    playingClipId = clip.requestId
+                                                    isPaused = false
+                                                }
                                                 player = mp
-                                                playingClipId = clip.requestId
-                                                isPaused = false
+                                                mp.prepareAsync()
                                             }.onFailure {
                                                 runCatching { mp.release() }
+                                                player = null
                                             }
                                         }
                                     }
@@ -1469,10 +1477,18 @@ private fun SettingsAndProTab(
                         style = MaterialTheme.typography.bodySmall,
                         color = AppColors.TextSecondary
                     )
+                    val sensorPermGranted = snapshot?.bodySensorsPermissionGranted != false
                     if (wristEnabled && !sensorAvailable) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "연결된 워치가 착용 감지를 지원하지 않습니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.Amber
+                        )
+                    } else if (wristEnabled && !sensorPermGranted) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "워치에서 신체 센서 권한을 허용해 주세요.",
                             style = MaterialTheme.typography.bodySmall,
                             color = AppColors.Amber
                         )

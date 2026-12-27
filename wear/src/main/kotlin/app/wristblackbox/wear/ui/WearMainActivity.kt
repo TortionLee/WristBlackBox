@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -30,7 +31,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +72,9 @@ import app.wristblackbox.core.model.RecordingMode
 import app.wristblackbox.wear.R
 import app.wristblackbox.wear.WristBlackBoxWearApp
 import app.wristblackbox.wear.recording.RecordingService
+import app.wristblackbox.wear.sync.WearDataLayerService
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private val WatchOledBlack = Color(0xFF000000)
@@ -97,6 +103,7 @@ class WearMainActivity : ComponentActivity() {
                 val liveDbfs by repo.liveDbfs.collectAsState()
                 var consentAccepted by remember { mutableStateOf(repo.consentAccepted) }
                 val context = LocalContext.current
+                val uiScope = rememberCoroutineScope()
 
                 val permissions = remember {
                     buildList {
@@ -133,6 +140,9 @@ class WearMainActivity : ComponentActivity() {
                                 }
                             )
                         }
+                        uiScope.launch { WearDataLayerService.pushSnapshotToConnectedPhones(context) }
+                    } else {
+                        Toast.makeText(context, "착용 감지를 사용하려면 신체 센서 권한이 필요합니다.", Toast.LENGTH_SHORT).show()
                     }
                 }
 
@@ -159,6 +169,7 @@ class WearMainActivity : ComponentActivity() {
                             wristDetectEnabled = snapshot.wristDetectEnabled,
                             offBodySensorAvailable = snapshot.offBodySensorAvailable,
                             isOffWristWaiting = snapshot.isOffWristWaiting,
+                            recordingStartEpochMs = snapshot.recordingStartEpochMs,
                             retentionDays = snapshot.retentionDays,
                             batteryPercent = snapshot.batteryPercent,
                             batteryGuardPercent = snapshot.batteryGuardPercent,
@@ -170,6 +181,7 @@ class WearMainActivity : ComponentActivity() {
                                         Manifest.permission.BODY_SENSORS
                                     ) != PackageManager.PERMISSION_GRANTED
                                 ) {
+                                    Toast.makeText(context, "착용/탈착 감지용 신체 센서 권한을 요청합니다.", Toast.LENGTH_SHORT).show()
                                     bodySensorLauncher.launch(Manifest.permission.BODY_SENSORS)
                                 } else {
                                     repo.wristDetectEnabled = next
@@ -180,6 +192,7 @@ class WearMainActivity : ComponentActivity() {
                                             }
                                         )
                                     }
+                                    uiScope.launch { WearDataLayerService.pushSnapshotToConnectedPhones(context) }
                                 }
                             },
                             onToggleRecord = {
@@ -332,6 +345,7 @@ private fun ControlScreen(
     wristDetectEnabled: Boolean,
     offBodySensorAvailable: Boolean,
     isOffWristWaiting: Boolean,
+    recordingStartEpochMs: Long?,
     retentionDays: Int,
     batteryPercent: Int,
     batteryGuardPercent: Int,
@@ -344,12 +358,16 @@ private fun ControlScreen(
     var elapsedSec by remember { mutableLongStateOf(0L) }
     var bookmarkSaved by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isRecording) {
+    LaunchedEffect(isRecording, recordingStartEpochMs) {
         if (isRecording) {
-            elapsedSec = 0L
             while (true) {
+                val startMs = recordingStartEpochMs
+                elapsedSec = if (startMs != null && startMs > 0L) {
+                    ((System.currentTimeMillis() - startMs) / 1000L).coerceAtLeast(0L)
+                } else {
+                    elapsedSec + 1L
+                }
                 delay(1000L)
-                elapsedSec += 1L
             }
         } else {
             elapsedSec = 0L
@@ -386,7 +404,8 @@ private fun ControlScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 18.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -461,22 +480,27 @@ private fun ControlScreen(
         Spacer(modifier = Modifier.height(4.dp))
 
         Chip(
+            enabled = offBodySensorAvailable,
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onToggleWristDetect()
             },
             label = {
                 Text(
-                    text = if (wristDetectEnabled) "착용 시 자동: 켜짐" else "착용 시 자동: 꺼짐",
-                    fontSize = 10.sp,
+                    text = when {
+                        !offBodySensorAvailable -> "착용 센서 미지원"
+                        wristDetectEnabled -> "착용 시 자동: 켜짐"
+                        else -> "착용 시 자동: 꺼짐"
+                    },
+                    fontSize = 11.sp,
                     maxLines = 1
                 )
             },
             colors = ChipDefaults.chipColors(
-                backgroundColor = if (wristDetectEnabled) WatchEmerald.copy(alpha = 0.22f) else WatchCardBg,
-                contentColor = if (wristDetectEnabled) WatchEmerald else WatchTextSecondary
+                backgroundColor = if (wristDetectEnabled && offBodySensorAvailable) WatchEmerald.copy(alpha = 0.22f) else WatchCardBg,
+                contentColor = if (wristDetectEnabled && offBodySensorAvailable) WatchEmerald else WatchTextSecondary
             ),
-            modifier = Modifier.height(28.dp)
+            modifier = Modifier.sizeIn(minHeight = 40.dp)
         )
         if (wristDetectEnabled && !offBodySensorAvailable) {
             Text(

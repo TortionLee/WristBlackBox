@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Automated static integrity & algorithmic verification suite for Wrist BlackBox v1.2 (Hardened).
+Automated static integrity & algorithmic verification suite for Wrist BlackBox v1.4.3.
 Checks manifests, permissions, mipmap icons, Billing 9.0.0 compliance, 64-bit Wear OS compliance,
 Gradle 8.10.2 / AGP 8.7.3 / Kotlin 2.3.0 alignment, GitHub Actions YAML (Lint + R8 + auto-Issue),
-Privacy Policy HTML, Play Store 512x512 PNG icon specs, localization keys, and v1.2 hardening guards.
+Privacy Policy HTML, Play Store 512x512 PNG icon specs, localization keys, and v1.2–v1.4.3 guards.
 """
 import hashlib
 import sys
@@ -39,6 +39,7 @@ required_files = [
     "core/src/main/kotlin/app/wristblackbox/core/slicing/TimeRangeSlicer.kt",
     "core/src/main/kotlin/app/wristblackbox/core/transfer/TransferStateMachine.kt",
     "core/src/main/kotlin/app/wristblackbox/core/billing/EntitlementManager.kt",
+    "core/src/main/kotlin/app/wristblackbox/core/protocol/DataLayerProtocol.kt",
     "core/src/test/kotlin/app/wristblackbox/core/CoreDomainTest.kt",
     "wear/build.gradle.kts",
     "wear/proguard-rules.pro",
@@ -46,6 +47,7 @@ required_files = [
     "wear/src/main/kotlin/app/wristblackbox/wear/recording/SegmentRepository.kt",
     "wear/src/main/kotlin/app/wristblackbox/wear/recording/RecordingService.kt",
     "wear/src/main/kotlin/app/wristblackbox/wear/recording/AudioClipExtractor.kt",
+    "wear/src/main/kotlin/app/wristblackbox/wear/recording/WristWearMonitor.kt",
     "wear/src/main/kotlin/app/wristblackbox/wear/sync/WearDataLayerService.kt",
     "wear/src/main/kotlin/app/wristblackbox/wear/ui/WearMainActivity.kt",
     "mobile/build.gradle.kts",
@@ -127,6 +129,7 @@ check(".gitignore protects keystores", "*.jks" in gitignore and "*.keystore" in 
 html = (ROOT / "docs/privacy-policy.html").read_text(encoding="utf-8")
 check("Privacy HTML has DOCTYPE & KO/EN toggle", "<!DOCTYPE html>" in html and "lang-ko" in html and "lang-en" in html)
 check("Privacy HTML does not leak personal gmail", "tortion.lee@gmail.com" not in html)
+check("Privacy HTML discloses BODY_SENSORS", "BODY_SENSORS" in html)
 
 # 7. Gradle & Kotlin 2.3.0 & Billing Library 9.0.0 & 64-bit checks
 toml = (ROOT / "gradle/libs.versions.toml").read_text(encoding="utf-8")
@@ -203,6 +206,8 @@ models_kt = (ROOT / "core/src/main/kotlin/app/wristblackbox/core/model/Models.kt
 event_kt = (ROOT / "core/src/main/kotlin/app/wristblackbox/core/event/EventDetector.kt").read_text(encoding="utf-8")
 encoder_kt = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/recording/AacPcmEncoder.kt").read_text(encoding="utf-8")
 wear_ui = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/ui/WearMainActivity.kt").read_text(encoding="utf-8")
+protocol_kt = (ROOT / "core/src/main/kotlin/app/wristblackbox/core/protocol/DataLayerProtocol.kt").read_text(encoding="utf-8")
+wrist_kt = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/recording/WristWearMonitor.kt").read_text(encoding="utf-8")
 
 check("Models has RecordingMode & EventSensitivity", "enum class RecordingMode" in models_kt and "enum class EventSensitivity" in models_kt)
 check("Models has GapReason.SILENCE_SKIPPED", "SILENCE_SKIPPED" in models_kt)
@@ -211,9 +216,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.4.2", 'versionName = "1.4.2"' in wear_gradle and 'versionName = "1.4.2"' in mobile_gradle)
-wrist_kt = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/recording/WristWearMonitor.kt").read_text(encoding="utf-8")
-check("Exists: WristWearMonitor.kt", (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/recording/WristWearMonitor.kt").is_file())
+check("Version bumped to 1.4.3 (code 143)", 'versionName = "1.4.3"' in wear_gradle and 'versionName = "1.4.3"' in mobile_gradle and "versionCode = 143" in wear_gradle and "versionCode = 143" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -229,6 +232,18 @@ check("Mobile MainActivity has EventGroupEntry & quick presets", "EventGroupEntr
 check("Mobile MainActivity maps SILENCE_SKIPPED to KO", 'GapReason.SILENCE_SKIPPED -> "무음 대기"' in main_act)
 check("Mobile MainActivity has mode & sensitivity chips", "스마트 이벤트 감지" in main_act and "감지 민감도" in main_act)
 check("WearMainActivity shows event mode badge", "이벤트" in wear_ui)
+
+# 12. v1.4.3 Audit Fix guards
+check("v1.4.3: DataLayerProtocol uses coerceInputValues = true", "coerceInputValues = true" in protocol_kt)
+check("v1.4.3: Models has bodySensorsPermissionGranted & ExportErrorPayload", "bodySensorsPermissionGranted" in models_kt and "data class ExportErrorPayload" in models_kt)
+check("v1.4.3: EventDetector has resetDebounce()", "fun resetDebounce()" in event_kt)
+check("v1.4.3: AacPcmEncoder bounds input retries", "MAX_INPUT_RETRIES" in encoder_kt)
+check("v1.4.3: WristWearMonitor tracks offWristPending", "offWristPending" in wrist_kt)
+check("v1.4.3: RecordingService has finalizeActiveEncoderIfAny, NonCancellable & START_NOT_STICKY", "finalizeActiveEncoderIfAny" in rec_svc and "NonCancellable" in rec_svc and "START_NOT_STICKY" in rec_svc)
+check("v1.4.3: WearDataLayerService serializes exports with exportMutex", "exportMutex" in wear_sync)
+check("v1.4.3: PhoneSyncClient tracks STALE_MAP_TTL_MS", "STALE_MAP_TTL_MS" in phone_sync)
+check("v1.4.3: BillingRepository maps Korean errors", "billingErrorKo" in billing_kt)
+check("v1.4.3: MainActivity uses prepareAsync & parts.sumOf", "prepareAsync()" in main_act and "parts.sumOf" in main_act)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

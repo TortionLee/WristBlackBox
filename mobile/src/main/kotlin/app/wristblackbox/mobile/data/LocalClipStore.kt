@@ -19,7 +19,9 @@ data class ImportedClip(
     val endEpochMs: Long,
     val sizeBytes: Long,
     val sha256Hex: String,
-    val importedAtEpochMs: Long
+    val importedAtEpochMs: Long,
+    val eventId: String? = null,
+    val eventLabel: String? = null
 )
 
 /**

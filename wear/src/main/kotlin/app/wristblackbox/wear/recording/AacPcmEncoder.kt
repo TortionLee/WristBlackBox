@@ -67,10 +67,12 @@ class AacPcmEncoder(
         }
         val bytes = byteBuf.array()
         var offset = 0
+        var emptyRetries = 0
 
         while (offset < bytes.size) {
             val inputIndex = enc.dequeueInputBuffer(TIMEOUT_US)
             if (inputIndex >= 0) {
+                emptyRetries = 0
                 val inputBuffer = enc.getInputBuffer(inputIndex) ?: break
                 inputBuffer.clear()
                 val chunk = minOf(inputBuffer.remaining(), bytes.size - offset)
@@ -80,6 +82,12 @@ class AacPcmEncoder(
                 enc.queueInputBuffer(inputIndex, 0, chunk, ptsUs, 0)
                 totalSamplesWritten += samplesInChunk
                 offset += chunk
+            } else {
+                emptyRetries += 1
+                if (emptyRetries >= MAX_INPUT_RETRIES) {
+                    Log.w(TAG, "writePcm hit max dequeueInputBuffer retries; dropping remaining ${bytes.size - offset} bytes")
+                    break
+                }
             }
             drainOutput(enc, endOfStream = false)
         }
@@ -88,10 +96,19 @@ class AacPcmEncoder(
     fun stopAndFinalize(): Boolean {
         val enc = codec ?: return false
         return try {
-            val inputIndex = enc.dequeueInputBuffer(TIMEOUT_US)
-            if (inputIndex >= 0) {
-                val ptsUs = (totalSamplesWritten * 1_000_000L) / sampleRateHz
-                enc.queueInputBuffer(inputIndex, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            var eosQueued = false
+            for (attempt in 0 until MAX_INPUT_RETRIES) {
+                val inputIndex = enc.dequeueInputBuffer(TIMEOUT_US)
+                if (inputIndex >= 0) {
+                    val ptsUs = (totalSamplesWritten * 1_000_000L) / sampleRateHz
+                    enc.queueInputBuffer(inputIndex, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    eosQueued = true
+                    break
+                }
+                drainOutput(enc, endOfStream = false)
+            }
+            if (!eosQueued) {
+                Log.w(TAG, "stopAndFinalize could not queue EOS after $MAX_INPUT_RETRIES attempts")
             }
             drainOutput(enc, endOfStream = true)
             val valid = muxerStarted && totalSamplesWritten > 0L
@@ -170,5 +187,6 @@ class AacPcmEncoder(
     companion object {
         private const val TAG = "WBB_EVENT"
         private const val TIMEOUT_US = 10_000L
+        private const val MAX_INPUT_RETRIES = 12
     }
 }

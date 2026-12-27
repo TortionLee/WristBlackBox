@@ -3,6 +3,7 @@ package app.wristblackbox.mobile.data
 import android.content.Context
 import android.util.Log
 import app.wristblackbox.core.model.AudioSegment
+import app.wristblackbox.core.model.ExportErrorPayload
 import app.wristblackbox.core.model.ExportRequest
 import app.wristblackbox.core.model.SettingsUpdatePayload
 import app.wristblackbox.core.model.TransferAck
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.encodeToString
 import java.util.UUID
@@ -31,7 +33,7 @@ import java.util.UUID
 /**
  * Companion-side Wear OS Data Layer client.
  * - Eliminates the manifest/channel arrival race condition using paired maps.
- * - Enforces 10s sync timeout and 30s export timeout so the UI never spins forever.
+ * - Enforces 10s sync timeout and 120s export timeout (including stream copy) so the UI never spins forever.
  * - Handles PATH_EXPORT_ERROR from the watch immediately.
  * - Logs all Data Layer steps under tag "WBB_SYNC".
  */
@@ -58,12 +60,14 @@ class PhoneSyncClient(
     val lastFailedRequest: StateFlow<ExportRequest?> = _lastFailedRequest.asStateFlow()
 
     private val lock = Any()
-    private val pendingManifests = mutableMapOf<String, TransferManifest>()
-    private val pendingChannels = mutableMapOf<String, ChannelClient.Channel>()
+    private val pendingManifests = mutableMapOf<String, Pair<TransferManifest, Long>>()
+    private val pendingChannels = mutableMapOf<String, Pair<ChannelClient.Channel, Long>>()
     private val inFlightRequests = mutableMapOf<String, ExportRequest>()
     private val exportQueue = ArrayDeque<ExportRequest>()
     private var batchTotalParts = 0
     private var batchCompletedParts = 0
+    private var lastSnapshotSeq = -1L
+    private var activeExportRequestId: String? = null
 
     private var indexTimeoutJob: Job? = null
     private var exportTimeoutJob: Job? = null
@@ -73,12 +77,14 @@ class PhoneSyncClient(
             if (!channel.path.startsWith(DataLayerProtocol.PATH_EXPORT_CHANNEL)) return
             val requestId = channel.path.substringAfterLast("/")
             Log.d(TAG, "onChannelOpened requestId=$requestId path=${channel.path}")
+            val now = System.currentTimeMillis()
             val manifest = synchronized(lock) {
-                val m = pendingManifests.remove(requestId)
-                if (m == null) {
-                    pendingChannels[requestId] = channel
+                pruneStaleMapsLocked(now)
+                val entry = pendingManifests.remove(requestId)
+                if (entry == null) {
+                    pendingChannels[requestId] = channel to now
                 }
-                m
+                entry?.first
             } ?: return
             exportTimeoutJob?.cancel()
             scope.launch { receiveAndVerifyStream(channel, channel.nodeId, manifest) }
@@ -96,8 +102,44 @@ class PhoneSyncClient(
         Log.d(TAG, "stopListening")
         indexTimeoutJob?.cancel()
         exportTimeoutJob?.cancel()
+        cleanupAllPending()
         messageClient.removeListener(this)
         channelClient.unregisterChannelCallback(channelCallback)
+    }
+
+    private fun pruneStaleMapsLocked(nowMs: Long) {
+        val staleManifests = pendingManifests.entries.filter { nowMs - it.value.second > STALE_MAP_TTL_MS }.map { it.key }
+        staleManifests.forEach { pendingManifests.remove(it) }
+        val staleChannels = pendingChannels.entries.filter { nowMs - it.value.second > STALE_MAP_TTL_MS }.toList()
+        staleChannels.forEach { (id, pair) ->
+            pendingChannels.remove(id)
+            runCatching { channelClient.close(pair.first) }
+        }
+    }
+
+    private fun cleanupRequest(requestId: String) {
+        val ch = synchronized(lock) {
+            pendingManifests.remove(requestId)
+            inFlightRequests.remove(requestId)
+            if (activeExportRequestId == requestId) activeExportRequestId = null
+            pendingChannels.remove(requestId)?.first
+        }
+        ch?.let { runCatching { channelClient.close(it) } }
+    }
+
+    private fun cleanupAllPending() {
+        val channelsToClose = synchronized(lock) {
+            val chs = pendingChannels.values.map { it.first }
+            pendingChannels.clear()
+            pendingManifests.clear()
+            inFlightRequests.clear()
+            exportQueue.clear()
+            batchTotalParts = 0
+            batchCompletedParts = 0
+            activeExportRequestId = null
+            chs
+        }
+        channelsToClose.forEach { ch -> runCatching { channelClient.close(ch) } }
     }
 
     fun requestIndexRefresh() {
@@ -123,7 +165,7 @@ class PhoneSyncClient(
                     Log.w(TAG, "PATH_REQUEST_INDEX timed out after ${INDEX_TIMEOUT_MS}ms")
                 }
             }.onFailure {
-                _syncStatus.value = "동기화 오류: ${it.message ?: "알 수 없는 오류"}"
+                _syncStatus.value = "동기화 연결에 실패했습니다. 잠시 후 다시 시도해 주세요."
                 Log.e(TAG, "requestIndexRefresh failed", it)
             }
         }
@@ -135,7 +177,20 @@ class PhoneSyncClient(
             startEpochMs = startEpochMs,
             endEpochMs = endEpochMs
         )
-        sendExportRequest(request)
+        val shouldStartNow = synchronized(lock) {
+            exportQueue.addLast(request)
+            if (!_isTransferring.value) {
+                batchTotalParts = 1
+                batchCompletedParts = 0
+                true
+            } else {
+                batchTotalParts += 1
+                false
+            }
+        }
+        if (shouldStartNow) {
+            startNextQueuedExport()
+        }
     }
 
     fun requestEventExport(eventId: String, eventLabel: String, parts: List<AudioSegment>) {
@@ -178,7 +233,20 @@ class PhoneSyncClient(
         val failed = _lastFailedRequest.value ?: return
         val retryRequest = failed.copy(requestId = UUID.randomUUID().toString())
         _lastFailedRequest.value = null
-        sendExportRequest(retryRequest)
+        val shouldStartNow = synchronized(lock) {
+            exportQueue.addLast(retryRequest)
+            if (!_isTransferring.value) {
+                batchTotalParts = 1
+                batchCompletedParts = 0
+                true
+            } else {
+                batchTotalParts += 1
+                false
+            }
+        }
+        if (shouldStartNow) {
+            startNextQueuedExport()
+        }
     }
 
     private fun sendExportRequest(request: ExportRequest) {
@@ -191,7 +259,10 @@ class PhoneSyncClient(
                     _syncStatus.value = "워치 연결을 확인해 주세요"
                     return@launch
                 }
-                synchronized(lock) { inFlightRequests[request.requestId] = request }
+                synchronized(lock) {
+                    inFlightRequests[request.requestId] = request
+                    activeExportRequestId = request.requestId
+                }
                 _isTransferring.value = true
                 _lastFailedRequest.value = null
                 Log.d(TAG, "Sending PATH_REQUEST_EXPORT requestId=${request.requestId} to=${node.id}")
@@ -204,7 +275,9 @@ class PhoneSyncClient(
                 _syncStatus.value = "워치에서 선택 구간을 추출하는 중$batchNote..."
                 exportTimeoutJob = scope.launch {
                     delay(EXPORT_TIMEOUT_MS)
-                    if (_isTransferring.value) {
+                    if (activeExportRequestId == request.requestId && _isTransferring.value) {
+                        cleanupRequest(request.requestId)
+                        synchronized(lock) { exportQueue.clear(); batchTotalParts = 0; batchCompletedParts = 0 }
                         _isTransferring.value = false
                         _lastFailedRequest.value = request
                         _syncStatus.value = "전송 응답 시간 초과 — 다시 시도해 주세요"
@@ -214,7 +287,8 @@ class PhoneSyncClient(
             }.onFailure {
                 _isTransferring.value = false
                 _lastFailedRequest.value = request
-                _syncStatus.value = "추출 요청 실패: ${it.message ?: "연결 확인 필요"}"
+                cleanupRequest(request.requestId)
+                _syncStatus.value = "추출 요청에 실패했습니다. 워치 연결을 확인해 주세요."
                 Log.e(TAG, "sendExportRequest failed", it)
             }
         }
@@ -284,6 +358,12 @@ class PhoneSyncClient(
                     val decoded = DataLayerProtocol.json.decodeFromString<WatchIndexSnapshot>(
                         event.data.decodeToString()
                     )
+                    val isStale = decoded.snapshotSeq > 0L && decoded.snapshotSeq < lastSnapshotSeq
+                    if (isStale) {
+                        Log.d(TAG, "Ignoring stale snapshot seq=${decoded.snapshotSeq} < $lastSnapshotSeq")
+                        return@runCatching
+                    }
+                    if (decoded.snapshotSeq > 0L) lastSnapshotSeq = decoded.snapshotSeq
                     _snapshot.value = decoded
                     _syncStatus.value = if (decoded.segments.isEmpty()) {
                         "연결 완료 · 저장된 녹음 없음"
@@ -303,12 +383,14 @@ class PhoneSyncClient(
                         event.data.decodeToString()
                     )
                     Log.d(TAG, "Received manifest requestId=${manifest.requestId} bytes=${manifest.sizeBytes}")
+                    val now = System.currentTimeMillis()
                     val earlyChannel = synchronized(lock) {
-                        val ch = pendingChannels.remove(manifest.requestId)
-                        if (ch == null) {
-                            pendingManifests[manifest.requestId] = manifest
+                        pruneStaleMapsLocked(now)
+                        val entry = pendingChannels.remove(manifest.requestId)
+                        if (entry == null) {
+                            pendingManifests[manifest.requestId] = manifest to now
                         }
-                        ch
+                        entry?.first
                     }
                     _syncStatus.value = "오디오 수신 준비 중 (${formatBytes(manifest.sizeBytes)})..."
                     if (earlyChannel != null) {
@@ -324,11 +406,29 @@ class PhoneSyncClient(
             }
 
             DataLayerProtocol.PATH_EXPORT_ERROR -> {
+                val raw = event.data.decodeToString()
+                val errPayload = runCatching {
+                    DataLayerProtocol.json.decodeFromString<ExportErrorPayload>(raw)
+                }.getOrNull()
+                val errReqId = errPayload?.requestId.orEmpty()
+                val msg = (errPayload?.message ?: raw).ifBlank { "워치에서 오디오 추출에 실패했습니다." }
+                val currentReqId = activeExportRequestId
+                if (errReqId.isNotBlank() && currentReqId != null && errReqId != currentReqId) {
+                    cleanupRequest(errReqId)
+                    Log.w(TAG, "Ignoring stale export error for requestId=$errReqId (active=$currentReqId)")
+                    return
+                }
                 exportTimeoutJob?.cancel()
+                if (errReqId.isNotBlank()) cleanupRequest(errReqId)
+                else currentReqId?.let { cleanupRequest(it) }
+                synchronized(lock) {
+                    exportQueue.clear()
+                    batchTotalParts = 0
+                    batchCompletedParts = 0
+                }
                 _isTransferring.value = false
-                val msg = event.data.decodeToString().ifBlank { "워치에서 오디오 추출에 실패했습니다." }
                 _syncStatus.value = msg
-                Log.w(TAG, "Watch reported export error: $msg")
+                Log.w(TAG, "Watch reported export error requestId=$errReqId: $msg")
             }
         }
     }
@@ -344,9 +444,11 @@ class PhoneSyncClient(
             ?: ExportRequest(manifest.requestId, manifest.startEpochMs, manifest.endEpochMs)
 
         try {
-            val input = channelClient.getInputStream(channel).await()
-            tempFile.outputStream().buffered().use { out ->
-                input.use { src -> src.copyTo(out) }
+            withTimeout(EXPORT_TIMEOUT_MS) {
+                val input = channelClient.getInputStream(channel).await()
+                tempFile.outputStream().buffered().use { out ->
+                    input.use { src -> src.copyTo(out) }
+                }
             }
             val receivedBytes = tempFile.length()
             val receivedHash = Sha256.hashFile(tempFile)
@@ -369,7 +471,9 @@ class PhoneSyncClient(
                             endEpochMs = manifest.actualEndEpochMs,
                             sizeBytes = receivedBytes,
                             sha256Hex = receivedHash,
-                            importedAtEpochMs = System.currentTimeMillis()
+                            importedAtEpochMs = System.currentTimeMillis(),
+                            eventId = manifest.eventId,
+                            eventLabel = manifest.eventLabel
                         )
                     )
                     _lastFailedRequest.value = null
@@ -422,6 +526,10 @@ class PhoneSyncClient(
                 ).await()
             }
         } finally {
+            runCatching { channelClient.close(channel) }
+            synchronized(lock) {
+                if (activeExportRequestId == manifest.requestId) activeExportRequestId = null
+            }
             exportTimeoutJob?.cancel()
             val hasMore = synchronized(lock) {
                 if (batchTotalParts > 0) batchCompletedParts += 1
@@ -444,5 +552,6 @@ class PhoneSyncClient(
         private const val TAG = "WBB_SYNC"
         private const val INDEX_TIMEOUT_MS = 10_000L
         private const val EXPORT_TIMEOUT_MS = 120_000L
+        private const val STALE_MAP_TTL_MS = 180_000L
     }
 }

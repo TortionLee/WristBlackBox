@@ -130,7 +130,10 @@ data class WatchIndexSnapshot(
     val activeEventLabel: String? = null,
     val wristDetectEnabled: Boolean = false,
     val offBodySensorAvailable: Boolean = true,
-    val isOffWristWaiting: Boolean = false
+    val isOffWristWaiting: Boolean = false,
+    val bodySensorsPermissionGranted: Boolean = true,
+    val snapshotSeq: Long = 0L,
+    val recordingStartEpochMs: Long? = null
 )
 
 @Serializable
@@ -171,6 +174,12 @@ data class TransferManifest(
     val mimeType: String = "audio/mp4",
     val eventId: String? = null,
     val eventLabel: String? = null
+)
+
+@Serializable
+data class ExportErrorPayload(
+    val requestId: String,
+    val message: String
 )
 
 @Serializable

@@ -1,7 +1,9 @@
 package app.wristblackbox.wear.sync
 
 import android.content.Intent
+import android.content.Context
 import android.util.Log
+import app.wristblackbox.core.model.ExportErrorPayload
 import app.wristblackbox.core.model.ExportRequest
 import app.wristblackbox.core.model.SettingsUpdatePayload
 import app.wristblackbox.core.model.TransferAck
@@ -20,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.encodeToString
 import java.io.File
@@ -34,6 +38,7 @@ class WearDataLayerService : WearableListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val slicer = TimeRangeSlicer()
+    private val exportMutex = Mutex()
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
         val app = application as WristBlackBoxWearApp
@@ -55,7 +60,7 @@ class WearDataLayerService : WearableListenerService() {
                     }.onFailure {
                         Log.e(TAG, "Failed to decode ExportRequest", it)
                     }.getOrNull() ?: run {
-                        sendExportError(nodeId, "요청 형식을 읽지 못했습니다.")
+                        sendExportError(nodeId, "", "요청 형식을 읽지 못했습니다.")
                         return@launch
                     }
                     handleExportRequest(nodeId, request)
@@ -90,26 +95,28 @@ class WearDataLayerService : WearableListenerService() {
             }
 
             DataLayerProtocol.PATH_UPDATE_SETTINGS -> {
-                val payload = runCatching {
-                    DataLayerProtocol.json.decodeFromString<SettingsUpdatePayload>(
-                        messageEvent.data.decodeToString()
-                    )
-                }.onFailure {
-                    Log.e(TAG, "Failed to decode SettingsUpdatePayload", it)
-                }.getOrNull() ?: return
-                repo.applySettingsUpdate(payload)
-                if (repo.snapshot.value.isRecording) {
-                    runCatching {
-                        startService(
-                            Intent(this, RecordingService::class.java).apply {
-                                action = RecordingService.ACTION_RELOAD_SETTINGS
-                            }
+                scope.launch {
+                    val payload = runCatching {
+                        DataLayerProtocol.json.decodeFromString<SettingsUpdatePayload>(
+                            messageEvent.data.decodeToString()
                         )
                     }.onFailure {
-                        Log.w(TAG, "Failed to notify RecordingService of settings update", it)
+                        Log.e(TAG, "Failed to decode SettingsUpdatePayload", it)
+                    }.getOrNull() ?: return@launch
+                    repo.applySettingsUpdate(payload)
+                    if (repo.snapshot.value.isRecording) {
+                        runCatching {
+                            startService(
+                                Intent(this@WearDataLayerService, RecordingService::class.java).apply {
+                                    action = RecordingService.ACTION_RELOAD_SETTINGS
+                                }
+                            )
+                        }.onFailure {
+                            Log.w(TAG, "Failed to notify RecordingService of settings update", it)
+                        }
                     }
+                    sendIndexSnapshot(nodeId)
                 }
-                scope.launch { sendIndexSnapshot(nodeId) }
             }
         }
     }
@@ -132,18 +139,21 @@ class WearDataLayerService : WearableListenerService() {
         }
     }
 
-    private suspend fun sendExportError(nodeId: String, messageKo: String) {
-        Log.w(TAG, "Sending export error to=$nodeId: $messageKo")
+    private suspend fun sendExportError(nodeId: String, requestId: String, messageKo: String) {
+        Log.w(TAG, "Sending export error to=$nodeId requestId=$requestId: $messageKo")
+        val payload = DataLayerProtocol.json.encodeToString(
+            ExportErrorPayload(requestId = requestId, message = messageKo)
+        )
         runCatching {
             Wearable.getMessageClient(this@WearDataLayerService)
-                .sendMessage(nodeId, DataLayerProtocol.PATH_EXPORT_ERROR, messageKo.toByteArray())
+                .sendMessage(nodeId, DataLayerProtocol.PATH_EXPORT_ERROR, payload.toByteArray())
                 .await()
         }.onFailure {
             Log.e(TAG, "Failed to send export error message", it)
         }
     }
 
-    private suspend fun handleExportRequest(nodeId: String, request: ExportRequest) {
+    private suspend fun handleExportRequest(nodeId: String, request: ExportRequest) = exportMutex.withLock {
         val repo = (application as WristBlackBoxWearApp).segmentRepository
         val plan = runCatching {
             slicer.buildSlicePlan(
@@ -156,7 +166,7 @@ class WearDataLayerService : WearableListenerService() {
         }.getOrNull()
 
         if (plan == null || plan.slices.isEmpty()) {
-            sendExportError(nodeId, "선택한 구간에 저장된 녹음 파일이 없습니다.")
+            sendExportError(nodeId, request.requestId, "선택한 구간에 저장된 녹음 파일이 없습니다.")
             return
         }
 
@@ -172,7 +182,7 @@ class WearDataLayerService : WearableListenerService() {
         if (!extracted) {
             repo.failTransfer(request.requestId)
             runCatching { outFile.delete() }
-            sendExportError(nodeId, "오디오 구간을 추출하지 못했습니다. (파일 손상 또는 녹음 중)")
+            sendExportError(nodeId, request.requestId, "오디오 구간을 추출하지 못했습니다. (파일 손상 또는 녹음 중)")
             return
         }
 
@@ -180,7 +190,7 @@ class WearDataLayerService : WearableListenerService() {
         if (sha256 == null) {
             repo.failTransfer(request.requestId)
             runCatching { outFile.delete() }
-            sendExportError(nodeId, "오디오 파일 무결성 값을 계산하지 못했습니다.")
+            sendExportError(nodeId, request.requestId, "오디오 파일 무결성 값을 계산하지 못했습니다.")
             return
         }
 
@@ -192,9 +202,13 @@ class WearDataLayerService : WearableListenerService() {
             actualEndEpochMs = plan.actualEndEpochMs ?: request.endEpochMs,
             sizeBytes = outFile.length(),
             sha256Hex = sha256,
-            sourceSegmentIds = segmentIds
+            sourceSegmentIds = segmentIds,
+            eventId = request.eventId,
+            eventLabel = request.eventLabel
         )
 
+        val channelClient = Wearable.getChannelClient(this)
+        var openedChannel: com.google.android.gms.wearable.ChannelClient.Channel? = null
         try {
             repo.attachTransferManifest(manifest)
             val msgClient = Wearable.getMessageClient(this)
@@ -205,10 +219,10 @@ class WearDataLayerService : WearableListenerService() {
                 DataLayerProtocol.json.encodeToString(manifest).toByteArray()
             ).await()
 
-            val channelClient = Wearable.getChannelClient(this)
             val channel = channelClient
                 .openChannel(nodeId, "${DataLayerProtocol.PATH_EXPORT_CHANNEL}/${request.requestId}")
                 .await()
+            openedChannel = channel
             val outStream = channelClient.getOutputStream(channel).await()
             outFile.inputStream().buffered().use { input ->
                 outStream.use { output -> input.copyTo(output) }
@@ -217,8 +231,9 @@ class WearDataLayerService : WearableListenerService() {
         } catch (e: Exception) {
             Log.e(TAG, "Export channel failed requestId=${request.requestId}", e)
             repo.failTransfer(request.requestId)
-            sendExportError(nodeId, "오디오 전송 중 연결이 끊어졌습니다.")
+            sendExportError(nodeId, request.requestId, "오디오 전송 중 연결이 끊어졌습니다.")
         } finally {
+            openedChannel?.let { ch -> runCatching { channelClient.close(ch) } }
             runCatching { outFile.delete() }
         }
     }
@@ -230,5 +245,21 @@ class WearDataLayerService : WearableListenerService() {
 
     companion object {
         private const val TAG = "WBB_SYNC"
+
+        suspend fun pushSnapshotToConnectedPhones(context: Context) {
+            runCatching {
+                val repo = (context.applicationContext as WristBlackBoxWearApp).segmentRepository
+                val bytes = DataLayerProtocol.json.encodeToString(repo.snapshot.value).toByteArray()
+                val nodes = Wearable.getNodeClient(context).connectedNodes.await()
+                val msgClient = Wearable.getMessageClient(context)
+                nodes.forEach { node ->
+                    runCatching {
+                        msgClient.sendMessage(node.id, DataLayerProtocol.PATH_INDEX_SNAPSHOT, bytes).await()
+                    }
+                }
+            }.onFailure {
+                Log.w(TAG, "pushSnapshotToConnectedPhones failed", it)
+            }
+        }
     }
 }

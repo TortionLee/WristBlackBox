@@ -8,6 +8,7 @@ import app.wristblackbox.core.model.AudioQualityPreset
 import app.wristblackbox.core.model.AudioSegment
 import app.wristblackbox.core.model.EntitlementState
 import app.wristblackbox.core.model.EventSensitivity
+import app.wristblackbox.core.model.ExportErrorPayload
 import app.wristblackbox.core.model.GapReason
 import app.wristblackbox.core.model.RecordingGap
 import app.wristblackbox.core.model.RecordingMode
@@ -258,5 +259,27 @@ class CoreDomainTest {
         val expected = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
         assertEquals(expected, Sha256.hashBytes("hello".toByteArray()))
         assertEquals(659.179, AudioQualityPreset.STANDARD_64K.estimatedMbPer24h, 0.01)
+    }
+
+    @Test
+    fun eventDetectorResetDebouncePreventsFalseTriggerAfterPause() {
+        val detector = EventDetector(
+            sensitivity = EventSensitivity.MEDIUM,
+            triggerDebounceMs = 300L
+        )
+        val loud = ShortArray(160) { 10_000 }
+        // Feed initial loud frame, then pause for 10 seconds
+        assertEquals(EventDetectorAction.None, detector.processFrame(loud, nowEpochMs = 1_000L))
+        detector.resetDebounce()
+        // First loud frame after resume must NOT falsely trigger via stale frameDeltaMs
+        assertEquals(EventDetectorAction.None, detector.processFrame(loud, nowEpochMs = 11_000L))
+    }
+
+    @Test
+    fun exportErrorPayloadRoundTripsJson() {
+        val payload = ExportErrorPayload(requestId = "req-99", message = "전송 실패")
+        val encoded = DataLayerProtocol.json.encodeToString(payload)
+        val decoded = DataLayerProtocol.json.decodeFromString<ExportErrorPayload>(encoded)
+        assertEquals(payload, decoded)
     }
 }

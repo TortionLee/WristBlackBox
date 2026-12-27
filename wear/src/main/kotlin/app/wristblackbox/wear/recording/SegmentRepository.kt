@@ -4,7 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.StatFs
+import android.util.Log
+import androidx.core.content.ContextCompat
 import app.wristblackbox.core.model.AudioQualityPreset
 import app.wristblackbox.core.model.AudioSegment
 import app.wristblackbox.core.model.Bookmark
@@ -63,6 +67,9 @@ class SegmentRepository(private val context: Context) {
     private var offBodySensorAvailable: Boolean = true
     @Volatile
     private var isOffWristWaiting: Boolean = false
+    @Volatile
+    private var recordingStartEpochMs: Long? = null
+    private var snapshotSeqCounter: Long = 0L
 
     private val activeTransfers: MutableMap<String, PersistedTransferRecord> = loadTransferLocks()
 
@@ -153,7 +160,12 @@ class SegmentRepository(private val context: Context) {
 
     var nextEventNumber: Int
         get() = prefs.getInt("next_event_number", 1).coerceAtLeast(1)
-        set(value) = prefs.edit().putInt("next_event_number", value.coerceAtLeast(1)).apply()
+        set(value) { prefs.edit().putInt("next_event_number", value.coerceAtLeast(1)).commit() }
+
+    fun setRecordingStartEpochMs(epochMs: Long?) {
+        recordingStartEpochMs = epochMs
+        publish()
+    }
 
     fun setActiveEventLabel(label: String?) {
         activeEventLabel = label
@@ -283,8 +295,7 @@ class SegmentRepository(private val context: Context) {
             segments = (current.segments + segment).sortedBy { it.startEpochMs },
             updatedAtEpochMs = System.currentTimeMillis()
         )
-        persistLocked(updated)
-        runEvictionLocked(updated)
+        runEvictionLocked(updated, forcePersist = true)
         segment
     }
 
@@ -314,7 +325,7 @@ class SegmentRepository(private val context: Context) {
                 id = UUID.randomUUID().toString(),
                 timestampEpochMs = timestampEpochMs,
                 label = label.take(60),
-                segmentId = matchingSegment?.id
+                segmentId = activeRecordingSegmentId ?: matchingSegment?.id
             )
             persistLocked(
                 current.copy(
@@ -366,12 +377,12 @@ class SegmentRepository(private val context: Context) {
     }
 
     fun completeTransferWithAck(ack: TransferAck): Boolean = synchronized(lock) {
-        val record = activeTransfers.remove(ack.requestId) ?: return false
-        persistTransferLocksLocked()
-
+        val record = activeTransfers[ack.requestId] ?: return false
         val manifest = record.manifest ?: return false
         val sm = TransferStateMachine(TransferState.AwaitingAck(manifest))
         val verified = sm.handleAck(ack, deleteSourceRequested = record.deleteSourceRequested)
+        activeTransfers.remove(ack.requestId)
+        persistTransferLocksLocked()
         val current = _snapshot.value
 
         if (verified) {
@@ -423,7 +434,7 @@ class SegmentRepository(private val context: Context) {
         StatFs(context.filesDir.absolutePath).availableBytes
     }.getOrElse { 0L }
 
-    private fun runEvictionLocked(base: WatchIndexSnapshot) {
+    private fun runEvictionLocked(base: WatchIndexSnapshot, forcePersist: Boolean = false) {
         val now = System.currentTimeMillis()
         pruneStaleTransfersLocked(now)
 
@@ -465,7 +476,7 @@ class SegmentRepository(private val context: Context) {
         }
         val prunedGaps = base.gaps.filter { it.endEpochMs >= cutoff }
 
-        if (plan.segmentsToDelete.isNotEmpty() || prunedBookmarks.size != base.bookmarks.size || prunedGaps.size != base.gaps.size) {
+        if (forcePersist || plan.segmentsToDelete.isNotEmpty() || prunedBookmarks.size != base.bookmarks.size || prunedGaps.size != base.gaps.size) {
             persistLocked(
                 base.copy(
                     segments = remainingSegments,
@@ -530,7 +541,13 @@ class SegmentRepository(private val context: Context) {
         activeEventLabel = activeEventLabel,
         wristDetectEnabled = wristDetectEnabled,
         offBodySensorAvailable = offBodySensorAvailable,
-        isOffWristWaiting = isOffWristWaiting
+        isOffWristWaiting = isOffWristWaiting,
+        bodySensorsPermissionGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.BODY_SENSORS
+        ) == PackageManager.PERMISSION_GRANTED,
+        snapshotSeq = ++snapshotSeqCounter,
+        recordingStartEpochMs = recordingStartEpochMs
     )
 
     private fun loadOrEmpty(): WatchIndexSnapshot = runCatching {

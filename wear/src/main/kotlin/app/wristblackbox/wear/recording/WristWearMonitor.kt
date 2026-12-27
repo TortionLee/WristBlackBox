@@ -32,8 +32,10 @@ class WristWearMonitor(
 
     private var registered = false
     private var lastConfirmedOffWrist: Boolean? = null
+    private var offWristPending = false
 
     private val offWristRunnable = Runnable {
+        offWristPending = false
         if (lastConfirmedOffWrist != true) {
             lastConfirmedOffWrist = true
             Log.d(TAG, "Off-wrist CONFIRMED after ${offWristDebounceMs}ms debounce")
@@ -76,6 +78,7 @@ class WristWearMonitor(
 
     fun stop() {
         handler.removeCallbacks(offWristRunnable)
+        offWristPending = false
         if (registered) {
             runCatching { sensorManager.unregisterListener(this) }
             registered = false
@@ -91,13 +94,14 @@ class WristWearMonitor(
         Log.d(TAG, "Off-body sensor value=$value (onWrist=$isOnWrist)")
         if (isOnWrist) {
             handler.removeCallbacks(offWristRunnable)
+            offWristPending = false
             if (lastConfirmedOffWrist != false) {
                 lastConfirmedOffWrist = false
                 onOnWrist()
             }
         } else {
-            if (lastConfirmedOffWrist != true) {
-                handler.removeCallbacks(offWristRunnable)
+            if (lastConfirmedOffWrist != true && !offWristPending) {
+                offWristPending = true
                 handler.postDelayed(offWristRunnable, offWristDebounceMs)
             }
         }

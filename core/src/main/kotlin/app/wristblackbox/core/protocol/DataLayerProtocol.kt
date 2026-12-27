@@ -22,5 +22,6 @@ object DataLayerProtocol {
         ignoreUnknownKeys = true
         encodeDefaults = true
         explicitNulls = false
+        coerceInputValues = true
     }
 }
