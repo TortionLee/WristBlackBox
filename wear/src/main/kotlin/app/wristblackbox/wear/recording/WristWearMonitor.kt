@@ -34,12 +34,24 @@ class WristWearMonitor(
     private var lastConfirmedOffWrist: Boolean? = null
     private var offWristPending = false
     private var hasSeenOnWrist = false
+    private var initialGracePending = false
+    private var lastRawValue: Float? = null
 
     private val offWristRunnable = Runnable {
         offWristPending = false
         if (lastConfirmedOffWrist != true) {
             lastConfirmedOffWrist = true
             Log.d(TAG, "Off-wrist CONFIRMED after ${offWristDebounceMs}ms debounce")
+            onOffWristConfirmed()
+        }
+    }
+
+    private val initialGraceRunnable = Runnable {
+        initialGracePending = false
+        val latest = lastRawValue
+        if (!hasSeenOnWrist && latest != null && latest < 0.5f && lastConfirmedOffWrist != true) {
+            lastConfirmedOffWrist = true
+            Log.d(TAG, "Off-wrist CONFIRMED after ${INITIAL_OFF_WRIST_GRACE_MS}ms initial grace (value=$latest)")
             onOffWristConfirmed()
         }
     }
@@ -79,7 +91,9 @@ class WristWearMonitor(
 
     fun stop() {
         handler.removeCallbacks(offWristRunnable)
+        handler.removeCallbacks(initialGraceRunnable)
         offWristPending = false
+        initialGracePending = false
         if (registered) {
             runCatching { sensorManager.unregisterListener(this) }
             registered = false
@@ -87,15 +101,19 @@ class WristWearMonitor(
         }
         lastConfirmedOffWrist = null
         hasSeenOnWrist = false
+        lastRawValue = null
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type != Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT) return
         val value = event.values.firstOrNull() ?: return
+        lastRawValue = value
         val isOnWrist = value >= 0.5f
         Log.d(TAG, "Off-body sensor value=$value (onWrist=$isOnWrist)")
         if (isOnWrist) {
             hasSeenOnWrist = true
+            handler.removeCallbacks(initialGraceRunnable)
+            initialGracePending = false
             handler.removeCallbacks(offWristRunnable)
             offWristPending = false
             if (lastConfirmedOffWrist != false) {
@@ -104,7 +122,11 @@ class WristWearMonitor(
             }
         } else {
             if (!hasSeenOnWrist) {
-                Log.d(TAG, "Ignoring initial cached off-wrist value=$value before first on-wrist reading")
+                if (!initialGracePending && lastConfirmedOffWrist != true) {
+                    initialGracePending = true
+                    Log.d(TAG, "Initial off-wrist value=$value; waiting ${INITIAL_OFF_WRIST_GRACE_MS}ms grace window")
+                    handler.postDelayed(initialGraceRunnable, INITIAL_OFF_WRIST_GRACE_MS)
+                }
                 return
             }
             if (lastConfirmedOffWrist != true && !offWristPending) {
@@ -120,6 +142,7 @@ class WristWearMonitor(
 
     companion object {
         const val DEFAULT_OFF_WRIST_DEBOUNCE_MS = 4_000L
+        const val INITIAL_OFF_WRIST_GRACE_MS = 10_000L
         private const val TAG = "WBB_WRIST"
     }
 }

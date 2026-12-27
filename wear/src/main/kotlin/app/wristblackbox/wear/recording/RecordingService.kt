@@ -31,6 +31,7 @@ import app.wristblackbox.core.model.GapReason
 import app.wristblackbox.core.model.RecordingMode
 import app.wristblackbox.wear.R
 import app.wristblackbox.wear.WristBlackBoxWearApp
+import app.wristblackbox.wear.sync.WearDataLayerService
 import app.wristblackbox.wear.ui.WearMainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -768,6 +769,9 @@ class RecordingService : Service() {
         repository.setOffWristWaiting(true)
         repository.setRecordingFlag(true) // FGS still armed for instant resume
         updateNotificationText("착용 대기 중 · 워치를 착용하면 자동 재개됩니다")
+        serviceScope.launch {
+            runCatching { WearDataLayerService.pushSnapshotToConnectedPhones(this@RecordingService) }
+        }
     }
 
     private fun handleOnWrist() {
@@ -783,6 +787,9 @@ class RecordingService : Service() {
         requestAudioFocus()
         activeMode = repository.recordingMode
         startActiveModeLoop()
+        serviceScope.launch {
+            runCatching { WearDataLayerService.pushSnapshotToConnectedPhones(this@RecordingService) }
+        }
     }
 
     private fun updateNotificationText(contentText: String) {

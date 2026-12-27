@@ -216,7 +216,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.6.0 (code 160)", 'versionName = "1.6.0"' in wear_gradle and 'versionName = "1.6.0"' in mobile_gradle and "versionCode = 160" in wear_gradle and "versionCode = 160" in mobile_gradle)
+check("Version bumped to 1.6.1 (code 161)", 'versionName = "1.6.1"' in wear_gradle and 'versionName = "1.6.1"' in mobile_gradle and "versionCode = 161" in wear_gradle and "versionCode = 161" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -262,6 +262,11 @@ check("v1.5.0: Watch UI uses compact single-screen layout", "착용 감지" in w
 check("v1.6.0: WearMainActivity has compact 40mm screen scaling", "isCompactWatch" in wear_ui and "screenHeightDp" in wear_ui)
 check("v1.6.0: WearMainActivity supports ACTION_QUICK_TOGGLE", "ACTION_QUICK_TOGGLE" in wear_ui)
 check("v1.6.0: Mobile library has labeled 공유 button", 'Text("공유"' in main_act)
+
+# 16. v1.6.1 Off-Wrist State & Display Fix guards
+check("v1.6.1: MainActivity checks isOffWristWait before isRec", "val isOffWristWait = isRec && snapshot?.isOffWristWaiting == true" in main_act and "스마트 이벤트 감시 중" in main_act)
+check("v1.6.1: RecordingService pushes snapshot on off/on wrist", "WearDataLayerService.pushSnapshotToConnectedPhones" in rec_svc)
+check("v1.6.1: WristWearMonitor has 10s INITIAL_OFF_WRIST_GRACE_MS", "INITIAL_OFF_WRIST_GRACE_MS" in wrist_kt and "initialGraceRunnable" in wrist_kt)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

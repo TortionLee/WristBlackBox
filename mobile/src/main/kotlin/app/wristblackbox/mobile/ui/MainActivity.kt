@@ -509,31 +509,55 @@ private fun TimelineTab(
                             modifier = Modifier.weight(1f)
                         ) {
                             val isRec = snapshot?.isRecording == true
+                            val isOffWristWait = isRec && snapshot?.isOffWristWaiting == true
+                            val isEventWatch = isRec && !isOffWristWait && snapshot?.recordingMode == RecordingMode.EVENT_TRIGGERED
+                            val statusColor = when {
+                                isOffWristWait -> AppColors.Amber
+                                isRec -> AppColors.RecordRed
+                                else -> AppColors.Primary
+                            }
+                            val statusIcon = when {
+                                isOffWristWait -> R.drawable.ic_watch
+                                isRec -> R.drawable.ic_mic
+                                else -> R.drawable.ic_watch
+                            }
+                            val statusHeadline = when {
+                                isOffWristWait -> "착용 대기 중"
+                                isEventWatch -> "스마트 이벤트 감시 중"
+                                isRec -> "워치 녹음 중"
+                                else -> "워치 대기 중"
+                            }
+                            val statusSubtitle = if (isOffWristWait) {
+                                val count = snapshot?.segments?.size ?: 0
+                                if (count > 0) "착용하면 자동 재개 · 저장된 녹음 ${count}개" else "연결 완료 · 착용하면 자동 재개"
+                            } else {
+                                syncStatus
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .background(
-                                        (if (isRec) AppColors.RecordRed else AppColors.Primary).copy(alpha = 0.16f),
+                                        statusColor.copy(alpha = 0.16f),
                                         CircleShape
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    painter = painterResource(if (isRec) R.drawable.ic_mic else R.drawable.ic_watch),
+                                    painter = painterResource(statusIcon),
                                     contentDescription = null,
-                                    tint = if (isRec) AppColors.RecordRed else AppColors.Primary,
+                                    tint = statusColor,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
-                                    text = if (isRec) "워치 녹음 중" else "워치 대기 중",
+                                    text = statusHeadline,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = if (isRec) AppColors.RecordRed else AppColors.TextPrimary
+                                    color = if (isOffWristWait || isRec) statusColor else AppColors.TextPrimary
                                 )
                                 Text(
-                                    text = syncStatus,
+                                    text = statusSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = AppColors.TextSecondary
                                 )
@@ -572,7 +596,7 @@ private fun TimelineTab(
                                 text = modeText,
                                 tint = if (s.recordingMode == RecordingMode.EVENT_TRIGGERED) AppColors.Primary else AppColors.TextPrimary
                             )
-                            if (s.isOffWristWaiting) {
+                            if (s.isOffWristWaiting && !s.isRecording) {
                                 InfoChip(
                                     iconRes = R.drawable.ic_watch,
                                     text = "착용 대기 중",
