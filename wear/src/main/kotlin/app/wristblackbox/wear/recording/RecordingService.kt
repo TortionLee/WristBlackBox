@@ -733,6 +733,7 @@ class RecordingService : Service() {
 
     private fun startActiveModeLoop() {
         pausedByOffWrist = false
+        eventAudioPausedByFocus = false
         repository.setOffWristWaiting(false)
         repository.setRecordingStartEpochMs(System.currentTimeMillis())
         updateNotificationText(getString(R.string.notif_recording_text))

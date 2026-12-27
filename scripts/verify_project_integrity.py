@@ -216,7 +216,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.4.3 (code 143)", 'versionName = "1.4.3"' in wear_gradle and 'versionName = "1.4.3"' in mobile_gradle and "versionCode = 143" in wear_gradle and "versionCode = 143" in mobile_gradle)
+check("Version bumped to 1.4.4 (code 144)", 'versionName = "1.4.4"' in wear_gradle and 'versionName = "1.4.4"' in mobile_gradle and "versionCode = 144" in wear_gradle and "versionCode = 144" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -244,6 +244,11 @@ check("v1.4.3: WearDataLayerService serializes exports with exportMutex", "expor
 check("v1.4.3: PhoneSyncClient tracks STALE_MAP_TTL_MS", "STALE_MAP_TTL_MS" in phone_sync)
 check("v1.4.3: BillingRepository maps Korean errors", "billingErrorKo" in billing_kt)
 check("v1.4.3: MainActivity uses prepareAsync & parts.sumOf", "prepareAsync()" in main_act and "parts.sumOf" in main_act)
+
+# 13. v1.4.4 Galaxy Watch 8 Wrist Fix guards
+check("v1.4.4: WristWearMonitor guards initial cached off-wrist via hasSeenOnWrist", "hasSeenOnWrist" in wrist_kt)
+check("v1.4.4: Wear manifest declares BODY_SENSORS_BACKGROUND", "android.permission.BODY_SENSORS_BACKGROUND" in wear_manifest)
+check("v1.4.4: RecordingService resets eventAudioPausedByFocus in startActiveModeLoop", "eventAudioPausedByFocus = false" in rec_svc)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

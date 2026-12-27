@@ -33,6 +33,7 @@ class WristWearMonitor(
     private var registered = false
     private var lastConfirmedOffWrist: Boolean? = null
     private var offWristPending = false
+    private var hasSeenOnWrist = false
 
     private val offWristRunnable = Runnable {
         offWristPending = false
@@ -85,6 +86,7 @@ class WristWearMonitor(
             Log.d(TAG, "WristWearMonitor unregistered")
         }
         lastConfirmedOffWrist = null
+        hasSeenOnWrist = false
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -93,6 +95,7 @@ class WristWearMonitor(
         val isOnWrist = value >= 0.5f
         Log.d(TAG, "Off-body sensor value=$value (onWrist=$isOnWrist)")
         if (isOnWrist) {
+            hasSeenOnWrist = true
             handler.removeCallbacks(offWristRunnable)
             offWristPending = false
             if (lastConfirmedOffWrist != false) {
@@ -100,6 +103,10 @@ class WristWearMonitor(
                 onOnWrist()
             }
         } else {
+            if (!hasSeenOnWrist) {
+                Log.d(TAG, "Ignoring initial cached off-wrist value=$value before first on-wrist reading")
+                return
+            }
             if (lastConfirmedOffWrist != true && !offWristPending) {
                 offWristPending = true
                 handler.postDelayed(offWristRunnable, offWristDebounceMs)
