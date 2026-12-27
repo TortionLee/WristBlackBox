@@ -546,7 +546,9 @@ class SegmentRepository(private val context: Context) {
             context,
             Manifest.permission.BODY_SENSORS
         ) == PackageManager.PERMISSION_GRANTED,
-        snapshotSeq = ++snapshotSeqCounter,
+        snapshotSeq = maxOf(snapshotSeqCounter + 1L, System.currentTimeMillis()).also {
+            snapshotSeqCounter = it
+        },
         recordingStartEpochMs = recordingStartEpochMs
     )
 

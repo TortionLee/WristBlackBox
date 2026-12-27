@@ -285,6 +285,7 @@ class MainActivity : ComponentActivity() {
                                 )
                                 2 -> SettingsAndProTab(
                                     snapshot = snapshot,
+                                    syncStatus = syncStatus,
                                     entitlement = entitlement,
                                     formattedPrice = price,
                                     billingStatus = billingStatus,
@@ -1394,6 +1395,7 @@ private fun ImportedClipsTab(
 @Composable
 private fun SettingsAndProTab(
     snapshot: WatchIndexSnapshot?,
+    syncStatus: String,
     entitlement: EntitlementState,
     formattedPrice: String,
     billingStatus: String,
@@ -1519,7 +1521,13 @@ private fun SettingsAndProTab(
                             color = AppColors.TextPrimary
                         )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = syncStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (syncStatus.contains("실패") || syncStatus.contains("확인")) AppColors.Amber else AppColors.TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = currentMode == RecordingMode.CONTINUOUS,

@@ -68,6 +68,7 @@ class PhoneSyncClient(
     private var batchTotalParts = 0
     private var batchCompletedParts = 0
     private var lastSnapshotSeq = -1L
+    private var lastSnapshotUpdatedAtMs = -1L
     private var activeExportRequestId: String? = null
 
     private var indexTimeoutJob: Job? = null
@@ -331,10 +332,21 @@ class PhoneSyncClient(
     }
 
     fun updateWatchSettings(payload: SettingsUpdatePayload) {
+        // Optimistic local state so chips respond immediately
+        _snapshot.value?.let { current ->
+            _snapshot.value = current.copy(
+                retentionDays = payload.retentionDays ?: current.retentionDays,
+                batteryGuardPercent = payload.batteryGuardPercent ?: current.batteryGuardPercent,
+                qualityPreset = payload.qualityPreset ?: current.qualityPreset,
+                recordingMode = payload.recordingMode ?: current.recordingMode,
+                eventSensitivity = payload.eventSensitivity ?: current.eventSensitivity,
+                wristDetectEnabled = payload.wristDetectEnabled ?: current.wristDetectEnabled
+            )
+        }
         scope.launch {
             runCatching {
                 val node = nodeClient.connectedNodes.await().firstOrNull() ?: run {
-                    _syncStatus.value = "워치 연결 시 설정이 반영됩니다"
+                    _syncStatus.value = "워치 연결을 확인해 주세요"
                     return@launch
                 }
                 messageClient.sendMessage(
@@ -342,9 +354,9 @@ class PhoneSyncClient(
                     DataLayerProtocol.PATH_UPDATE_SETTINGS,
                     DataLayerProtocol.json.encodeToString(payload).toByteArray()
                 ).await()
-                _syncStatus.value = "워치 설정 동기화 요청됨"
+                _syncStatus.value = "워치 설정 적용 요청됨"
             }.onFailure {
-                _syncStatus.value = "설정 동기화 실패"
+                _syncStatus.value = "설정 동기화 실패 — 워치 연결을 확인해 주세요"
                 Log.e(TAG, "updateWatchSettings failed", it)
             }
         }
@@ -359,12 +371,19 @@ class PhoneSyncClient(
                     val decoded = DataLayerProtocol.json.decodeFromString<WatchIndexSnapshot>(
                         event.data.decodeToString()
                     )
-                    val isStale = decoded.snapshotSeq > 0L && decoded.snapshotSeq < lastSnapshotSeq
+                    val isNewerTimestamp = decoded.updatedAtEpochMs > lastSnapshotUpdatedAtMs
+                    if (isNewerTimestamp) {
+                        lastSnapshotSeq = -1L
+                    }
+                    val isStale = !isNewerTimestamp && decoded.snapshotSeq > 0L && decoded.snapshotSeq < lastSnapshotSeq
                     if (isStale) {
                         Log.d(TAG, "Ignoring stale snapshot seq=${decoded.snapshotSeq} < $lastSnapshotSeq")
                         return@runCatching
                     }
                     if (decoded.snapshotSeq > 0L) lastSnapshotSeq = decoded.snapshotSeq
+                    if (decoded.updatedAtEpochMs > lastSnapshotUpdatedAtMs) {
+                        lastSnapshotUpdatedAtMs = decoded.updatedAtEpochMs
+                    }
                     _snapshot.value = decoded
                     _syncStatus.value = if (decoded.segments.isEmpty()) {
                         "연결 완료 · 저장된 녹음 없음"
