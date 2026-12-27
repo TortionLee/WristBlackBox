@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -74,6 +75,7 @@ import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import app.wristblackbox.core.model.EventSensitivity
 import app.wristblackbox.core.model.RecordingMode
+import app.wristblackbox.core.model.SettingsUpdatePayload
 import app.wristblackbox.wear.R
 import app.wristblackbox.wear.WristBlackBoxWearApp
 import app.wristblackbox.wear.recording.RecordingService
@@ -117,8 +119,21 @@ class WearMainActivity : ComponentActivity() {
                 val snapshot by repo.snapshot.collectAsState()
                 val liveDbfs by repo.liveDbfs.collectAsState()
                 var consentAccepted by remember { mutableStateOf(repo.consentAccepted) }
+                var showSettings by remember { mutableStateOf(false) }
                 val context = LocalContext.current
                 val uiScope = rememberCoroutineScope()
+
+                fun applyAndSync(payload: SettingsUpdatePayload) {
+                    repo.applySettingsUpdate(payload)
+                    if (snapshot.isRecording) {
+                        context.startService(
+                            Intent(context, RecordingService::class.java).apply {
+                                action = RecordingService.ACTION_RELOAD_SETTINGS
+                            }
+                        )
+                    }
+                    uiScope.launch { WearDataLayerService.pushSnapshotToConnectedPhones(context) }
+                }
 
                 val permissions = remember {
                     buildList {
@@ -203,6 +218,28 @@ class WearMainActivity : ComponentActivity() {
                         !hasPermissions -> PermissionScreen {
                             launcher.launch(permissions)
                         }
+                        showSettings -> WatchSettingsScreen(
+                            recordingMode = snapshot.recordingMode,
+                            eventSensitivity = snapshot.eventSensitivity,
+                            wristDetectEnabled = snapshot.wristDetectEnabled,
+                            offBodySensorAvailable = snapshot.offBodySensorAvailable,
+                            retentionDays = snapshot.retentionDays,
+                            batteryGuardPercent = snapshot.batteryGuardPercent,
+                            onApplySettings = { payload -> applyAndSync(payload) },
+                            onToggleWristDetect = { next ->
+                                if (next && ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.BODY_SENSORS
+                                    ) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    Toast.makeText(context, "착용/탈착 감지용 신체 센서 권한을 요청합니다.", Toast.LENGTH_SHORT).show()
+                                    bodySensorLauncher.launch(Manifest.permission.BODY_SENSORS)
+                                } else {
+                                    applyAndSync(SettingsUpdatePayload(wristDetectEnabled = next))
+                                }
+                            },
+                            onClose = { showSettings = false }
+                        )
                         else -> ControlScreen(
                             isRecording = snapshot.isRecording,
                             recordingMode = snapshot.recordingMode,
@@ -253,7 +290,8 @@ class WearMainActivity : ComponentActivity() {
                                     ContextCompat.startForegroundService(context, intent)
                                 }
                             },
-                            onBookmark = { repo.addBookmark() }
+                            onBookmark = { repo.addBookmark() },
+                            onOpenSettings = { showSettings = true }
                         )
                     }
                 }
@@ -315,9 +353,7 @@ private fun ConsentScreen(onAccept: () -> Unit) {
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.50f), CircleShape)
+                    .size(40.dp)
             )
         }
         item {
@@ -429,7 +465,8 @@ private fun ControlScreen(
     freeStorageBytes: Long,
     onToggleWristDetect: () -> Unit,
     onToggleRecord: () -> Unit,
-    onBookmark: () -> Unit
+    onBookmark: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     var elapsedSec by remember { mutableLongStateOf(0L) }
@@ -486,6 +523,20 @@ private fun ControlScreen(
     val heroBtnSize = if (isCompactWatch) 60.dp else 68.dp
     val chipMinHeight = if (isCompactWatch) 36.dp else 40.dp
 
+    val ambientGlowColor = when {
+        isRecording && isOffWristWaiting -> WatchAmber.copy(alpha = 0.24f)
+        isRecording -> WatchRecordRed.copy(alpha = 0.24f)
+        else -> Color(0xFF3B82F6).copy(alpha = 0.20f)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(ambientGlowColor, Color(0xFF0A101B).copy(alpha = 0.55f), WatchOledBlack)
+                )
+            )
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -507,18 +558,19 @@ private fun ControlScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                if (!isRecording) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_brand_shield),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .border(0.75.dp, Color(0xFF64748B).copy(alpha = 0.65f), CircleShape)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
+                val logoSize = if (isRecording) {
+                    if (isCompactWatch) 16.dp else 18.dp
+                } else {
+                    if (isCompactWatch) 21.dp else 24.dp
                 }
+                Image(
+                    painter = painterResource(R.drawable.ic_brand_shield),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(logoSize)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = statusText,
                     maxLines = 1,
@@ -563,8 +615,13 @@ private fun ControlScreen(
             } else {
                 Box(
                     modifier = Modifier
-                        .size(heroBtnSize + 8.dp)
-                        .border(1.25.dp, Color(0xFF3B82F6).copy(alpha = 0.45f), CircleShape)
+                        .size(heroBtnSize + 10.dp)
+                        .border(1.5.dp, Color(0xFF2F3B4D), CircleShape)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(heroBtnSize + 4.dp)
+                        .border(1.25.dp, Color(0xFF3B82F6).copy(alpha = 0.55f), CircleShape)
                 )
             }
             Button(
@@ -667,9 +724,31 @@ private fun ControlScreen(
                         }
                     },
                     colors = ChipDefaults.secondaryChipColors(backgroundColor = WatchCardBg),
-                    modifier = (if (isRecording) Modifier.weight(1f) else Modifier.fillMaxWidth(0.72f))
+                    modifier = (if (isRecording) Modifier.weight(1f) else Modifier.fillMaxWidth(0.62f))
                         .sizeIn(minHeight = chipMinHeight)
+                        .border(0.85.dp, Color(0xFF2F3B4D), RoundedCornerShape(24.dp))
                 )
+
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenSettings()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        backgroundColor = WatchCardBg,
+                        contentColor = WatchTextPrimary
+                    ),
+                    modifier = Modifier
+                        .size(chipMinHeight)
+                        .border(0.85.dp, Color(0xFF2F3B4D), CircleShape)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_settings),
+                        contentDescription = "설정",
+                        tint = WatchTextPrimary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
             }
 
             Text(
@@ -683,6 +762,225 @@ private fun ControlScreen(
                 )
             )
         }
+    }
+    }
+}
+
+@Composable
+private fun WatchSettingsScreen(
+    recordingMode: RecordingMode,
+    eventSensitivity: EventSensitivity,
+    wristDetectEnabled: Boolean,
+    offBodySensorAvailable: Boolean,
+    retentionDays: Int,
+    batteryGuardPercent: Int,
+    onApplySettings: (SettingsUpdatePayload) -> Unit,
+    onToggleWristDetect: (Boolean) -> Unit,
+    onClose: () -> Unit
+) {
+    val isCompact = LocalConfiguration.current.screenHeightDp < 210
+    val scroll = rememberScrollState()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .padding(
+                start = 14.dp,
+                end = 14.dp,
+                top = if (isCompact) 28.dp else 34.dp,
+                bottom = 28.dp
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_brand_shield),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(20.dp)
+            )
+            Text(
+                text = "설정",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = WatchTextPrimary
+            )
+        }
+
+        WatchSettingSection("상황별 프리셋") {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                WatchOptionPill(
+                    label = "회의·강의",
+                    selected = recordingMode == RecordingMode.CONTINUOUS && !wristDetectEnabled,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onApplySettings(SettingsUpdatePayload(recordingMode = RecordingMode.CONTINUOUS, eventSensitivity = EventSensitivity.MEDIUM, wristDetectEnabled = false))
+                }
+                WatchOptionPill(
+                    label = "일상 보호",
+                    selected = recordingMode == RecordingMode.EVENT_TRIGGERED && eventSensitivity == EventSensitivity.MEDIUM && wristDetectEnabled,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onApplySettings(SettingsUpdatePayload(recordingMode = RecordingMode.EVENT_TRIGGERED, eventSensitivity = EventSensitivity.MEDIUM, wristDetectEnabled = true))
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                WatchOptionPill(
+                    label = "야간·외출",
+                    selected = recordingMode == RecordingMode.EVENT_TRIGGERED && eventSensitivity == EventSensitivity.HIGH && wristDetectEnabled,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onApplySettings(SettingsUpdatePayload(recordingMode = RecordingMode.EVENT_TRIGGERED, eventSensitivity = EventSensitivity.HIGH, wristDetectEnabled = true))
+                }
+                WatchOptionPill(
+                    label = "이동 중",
+                    selected = recordingMode == RecordingMode.CONTINUOUS && eventSensitivity == EventSensitivity.LOW && wristDetectEnabled,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onApplySettings(SettingsUpdatePayload(recordingMode = RecordingMode.CONTINUOUS, eventSensitivity = EventSensitivity.LOW, wristDetectEnabled = true))
+                }
+            }
+        }
+
+        WatchSettingSection("녹음 모드") {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                WatchOptionPill(
+                    label = "상시 녹음",
+                    selected = recordingMode == RecordingMode.CONTINUOUS,
+                    modifier = Modifier.weight(1f)
+                ) { onApplySettings(SettingsUpdatePayload(recordingMode = RecordingMode.CONTINUOUS)) }
+                WatchOptionPill(
+                    label = "스마트 이벤트",
+                    selected = recordingMode == RecordingMode.EVENT_TRIGGERED,
+                    modifier = Modifier.weight(1f)
+                ) { onApplySettings(SettingsUpdatePayload(recordingMode = RecordingMode.EVENT_TRIGGERED)) }
+            }
+        }
+
+        WatchSettingSection("감지 민감도") {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                WatchOptionPill("낮음", eventSensitivity == EventSensitivity.LOW, Modifier.weight(1f)) {
+                    onApplySettings(SettingsUpdatePayload(eventSensitivity = EventSensitivity.LOW))
+                }
+                WatchOptionPill("보통", eventSensitivity == EventSensitivity.MEDIUM, Modifier.weight(1f)) {
+                    onApplySettings(SettingsUpdatePayload(eventSensitivity = EventSensitivity.MEDIUM))
+                }
+                WatchOptionPill("높음", eventSensitivity == EventSensitivity.HIGH, Modifier.weight(1f)) {
+                    onApplySettings(SettingsUpdatePayload(eventSensitivity = EventSensitivity.HIGH))
+                }
+            }
+        }
+
+        WatchSettingSection("착용 시 자동") {
+            if (!offBodySensorAvailable) {
+                Text(
+                    text = "미지원",
+                    fontSize = 11.sp,
+                    color = WatchAmber,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    WatchOptionPill("켜짐", wristDetectEnabled, Modifier.weight(1f)) { onToggleWristDetect(true) }
+                    WatchOptionPill("꺼짐", !wristDetectEnabled, Modifier.weight(1f)) { onToggleWristDetect(false) }
+                }
+            }
+        }
+
+        WatchSettingSection("보관 기간") {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf(1, 3, 7).forEach { days ->
+                    WatchOptionPill("${days}일", retentionDays == days, Modifier.weight(1f)) {
+                        onApplySettings(SettingsUpdatePayload(retentionDays = days))
+                    }
+                }
+            }
+        }
+
+        WatchSettingSection("배터리 보호") {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf(10, 15, 20).forEach { pct ->
+                    WatchOptionPill("${pct}%", batteryGuardPercent == pct, Modifier.weight(1f)) {
+                        onApplySettings(SettingsUpdatePayload(batteryGuardPercent = pct))
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+        Chip(
+            onClick = onClose,
+            label = {
+                Text(
+                    text = "완료",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            colors = ChipDefaults.primaryChipColors(backgroundColor = WatchPrimaryBlue),
+            modifier = Modifier
+                .fillMaxWidth(0.75f)
+                .sizeIn(minHeight = 36.dp)
+        )
+    }
+}
+
+@Composable
+private fun WatchSettingSection(title: String, content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(WatchCardBg, RoundedCornerShape(12.dp))
+            .border(0.75.dp, Color(0xFF2F3B4D), RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = title,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = WatchTextSecondary
+        )
+        content()
+    }
+}
+
+@Composable
+private fun WatchOptionPill(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(
+            backgroundColor = if (selected) WatchPrimaryBlue else Color(0xFF1F2735),
+            contentColor = if (selected) Color.White else WatchTextPrimary
+        ),
+        modifier = modifier
+            .height(28.dp)
+            .border(
+                width = 0.75.dp,
+                color = if (selected) Color(0xFF60A5FA) else Color(0xFF2F3B4D),
+                shape = CircleShape
+            )
+    ) {
+        Text(
+            text = label,
+            fontSize = 9.sp,
+            maxLines = 1,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

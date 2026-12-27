@@ -216,7 +216,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.7.0 (code 170)", 'versionName = "1.7.0"' in wear_gradle and 'versionName = "1.7.0"' in mobile_gradle and "versionCode = 170" in wear_gradle and "versionCode = 170" in mobile_gradle)
+check("Version bumped to 1.7.1 (code 171)", 'versionName = "1.7.1"' in wear_gradle and 'versionName = "1.7.1"' in mobile_gradle and "versionCode = 171" in wear_gradle and "versionCode = 171" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -306,6 +306,10 @@ check("v1.7.0: ImportedClip has backward-compat sourceDevice = WATCH", 'val sour
 check("v1.7.0: LocalClipStore has buildIntegrityShareIntent", "fun buildIntegrityShareIntent(" in local_store_kt)
 check("v1.7.0: Privacy HTML updated to v1.7.0", "Wrist BlackBox v1.7.0" in html)
 check("v1.7.0: MainActivity has scenario presets, time filters & integrity share", "상황별 원터치 프리셋" in main_act and "무결성 공유" in main_act and "폰 녹음 / 이중 백업" in main_act and "최신순" in main_act)
+
+# 23. v1.7.1 Watch Design & Settings guards
+check("v1.7.1: Wear ic_settings.xml exists", (ROOT / "wear/src/main/res/drawable/ic_settings.xml").is_file())
+check("v1.7.1: WearMainActivity has radial ambient glow & WatchSettingsScreen", "Brush.radialGradient" in wear_ui and "WatchSettingsScreen(" in wear_ui and "상황별 프리셋" in wear_ui and "배터리 보호" in wear_ui)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

@@ -1272,8 +1272,6 @@ private fun BrandHeaderBar() {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(28.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.45f), CircleShape)
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
@@ -1328,8 +1326,6 @@ private fun BrandEmptyState(message: String) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(56.dp)
-                    .clip(CircleShape)
-                    .border(1.25.dp, Color(0xFF3B82F6).copy(alpha = 0.45f), CircleShape)
             )
         }
         Spacer(modifier = Modifier.height(14.dp))
@@ -1759,8 +1755,6 @@ private fun SettingsAndProTab(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(32.dp)
-                                    .clip(CircleShape)
-                                    .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.45f), CircleShape)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
