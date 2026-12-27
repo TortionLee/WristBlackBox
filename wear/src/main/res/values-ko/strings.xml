@@ -6,8 +6,8 @@
     <string name="notif_recording_text">워치 내부 순환 버퍼에만 저장됩니다. 언제든 중지할 수 있습니다.</string>
     <string name="action_stop">중지</string>
     <string name="action_start">녹음 시작</string>
-    <string name="action_bookmark">북마크</string>
-    <string name="bookmark_saved">저장됨</string>
+    <string name="action_bookmark">중요 표시</string>
+    <string name="bookmark_saved">표시됨</string>
     <string name="status_idle">대기 중</string>
     <string name="status_recording">녹음 중</string>
     <string name="consent_title">로컬 녹음 안내</string>

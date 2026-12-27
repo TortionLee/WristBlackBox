@@ -39,7 +39,8 @@ import java.util.UUID
  */
 class PhoneSyncClient(
     private val context: Context,
-    private val clipStore: LocalClipStore
+    private val clipStore: LocalClipStore,
+    private val safBackupStore: SafBackupStore? = null
 ) : MessageClient.OnMessageReceivedListener {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -309,7 +310,7 @@ class PhoneSyncClient(
         }
     }
 
-    fun addRemoteBookmark(label: String = "북마크") {
+    fun addRemoteBookmark(label: String = "중요 표시") {
         scope.launch {
             runCatching {
                 val node = nodeClient.connectedNodes.await().firstOrNull() ?: run {
@@ -321,9 +322,9 @@ class PhoneSyncClient(
                     DataLayerProtocol.PATH_REMOTE_BOOKMARK,
                     label.take(60).toByteArray()
                 ).await()
-                _syncStatus.value = "워치에 북마크 추가됨"
+                _syncStatus.value = "워치에 중요 표시 추가됨"
             }.onFailure {
-                _syncStatus.value = "북마크 전송 실패"
+                _syncStatus.value = "중요 표시 전송 실패"
                 Log.e(TAG, "addRemoteBookmark failed", it)
             }
         }
@@ -477,7 +478,18 @@ class PhoneSyncClient(
                         )
                     )
                     _lastFailedRequest.value = null
-                    _syncStatus.value = "가져오기 완료 · 보관함에서 재생 가능"
+                    val saf = safBackupStore
+                    if (saf != null && saf.autoSaveEnabled.value && saf.folderUri.value != null) {
+                        val displayName = saf.buildClipDisplayName(manifest.actualStartEpochMs, manifest.eventLabel)
+                        val safResult = saf.copyClipToFolder(targetFile, displayName)
+                        _syncStatus.value = if (safResult.isSuccess) {
+                            "가져오기 및 폴더 자동 저장 완료"
+                        } else {
+                            "가져오기 완료 · 폴더 자동 저장 실패"
+                        }
+                    } else {
+                        _syncStatus.value = "가져오기 완료 · 보관함에서 재생 가능"
+                    }
                 } else {
                     _lastFailedRequest.value = originalRequest
                     _syncStatus.value = "로컬 파일 저장 실패 — 다시 시도해 주세요"

@@ -404,57 +404,59 @@ private fun ControlScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 22.dp),
+            .padding(start = 12.dp, end = 12.dp, top = 28.dp, bottom = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
+        val modeShort = if (recordingMode == RecordingMode.EVENT_TRIGGERED) "이벤트" else "상시"
         val statusText = when {
             isRecording && isOffWristWaiting -> "착용 대기 중"
             isRecording && recordingMode == RecordingMode.EVENT_TRIGGERED ->
-                activeEventLabel ?: "이벤트 대기"
-            isRecording -> formatElapsed(elapsedSec)
-            recordingMode == RecordingMode.EVENT_TRIGGERED -> "이벤트 대기 준비"
-            else -> stringResource(R.string.status_idle)
+                "${formatElapsed(elapsedSec)} · ${activeEventLabel ?: "이벤트"}"
+            isRecording -> "${formatElapsed(elapsedSec)} · $modeShort"
+            else -> "${stringResource(R.string.status_idle)} · $modeShort"
         }
-        Text(
-            text = statusText,
-            style = TextStyle(
-                fontSize = if (isRecording) 17.sp else 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isRecording) WatchRecordRed else WatchTextSecondary,
-                fontFeatureSettings = "tnum"
-            )
-        )
-        if (isRecording && !isOffWristWaiting && recordingMode == RecordingMode.EVENT_TRIGGERED) {
-            val isAbove = liveDbfs >= eventSensitivity.thresholdDbfs
-            val dbText = String.format(
-                Locale.getDefault(),
-                "%.0f dB · 기준 %.0f dB",
-                liveDbfs,
-                eventSensitivity.thresholdDbfs
-            )
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = dbText,
+                text = statusText,
+                maxLines = 1,
                 style = TextStyle(
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isAbove) WatchEmerald else WatchTextSecondary,
+                    fontSize = if (isRecording) 14.sp else 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isRecording) WatchRecordRed else WatchTextSecondary,
                     fontFeatureSettings = "tnum"
                 )
             )
+            if (isRecording && !isOffWristWaiting && recordingMode == RecordingMode.EVENT_TRIGGERED) {
+                val isAbove = liveDbfs >= eventSensitivity.thresholdDbfs
+                val dbText = String.format(
+                    Locale.getDefault(),
+                    "%.0f / %.0f dB",
+                    liveDbfs,
+                    eventSensitivity.thresholdDbfs
+                )
+                Text(
+                    text = dbText,
+                    maxLines = 1,
+                    style = TextStyle(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isAbove) WatchEmerald else WatchTextSecondary,
+                        fontFeatureSettings = "tnum"
+                    )
+                )
+            }
         }
-
-        Spacer(modifier = Modifier.height(6.dp))
 
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(80.dp)) {
             if (isRecording) {
                 Box(
                     modifier = Modifier
-                        .size(70.dp)
+                        .size(72.dp)
                         .scale(pulseScale)
-                        .background(WatchRecordRed.copy(alpha = 0.22f), CircleShape)
-                        .border(1.5.dp, WatchRecordRed.copy(alpha = 0.55f), CircleShape)
+                        .background(WatchRecordRed.copy(alpha = 0.20f), CircleShape)
+                        .border(1.5.dp, WatchRecordRed.copy(alpha = 0.50f), CircleShape)
                 )
             }
             Button(
@@ -466,7 +468,7 @@ private fun ControlScreen(
                     backgroundColor = if (isRecording) WatchRecordRed else WatchPrimaryBlue,
                     contentColor = Color.White
                 ),
-                modifier = Modifier.size(64.dp)
+                modifier = Modifier.size(68.dp)
             ) {
                 Icon(
                     painter = painterResource(if (isRecording) R.drawable.ic_stop else R.drawable.ic_mic),
@@ -477,88 +479,100 @@ private fun ControlScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Chip(
-            enabled = offBodySensorAvailable,
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onToggleWristDetect()
-            },
-            label = {
-                Text(
-                    text = when {
-                        !offBodySensorAvailable -> "착용 센서 미지원"
-                        wristDetectEnabled -> "착용 시 자동: 켜짐"
-                        else -> "착용 시 자동: 꺼짐"
-                    },
-                    fontSize = 11.sp,
-                    maxLines = 1
-                )
-            },
-            colors = ChipDefaults.chipColors(
-                backgroundColor = if (wristDetectEnabled && offBodySensorAvailable) WatchEmerald.copy(alpha = 0.22f) else WatchCardBg,
-                contentColor = if (wristDetectEnabled && offBodySensorAvailable) WatchEmerald else WatchTextSecondary
-            ),
-            modifier = Modifier.sizeIn(minHeight = 40.dp)
-        )
-        if (wristDetectEnabled && !offBodySensorAvailable) {
-            Text(
-                text = "착용 센서 미지원 기기",
-                fontSize = 9.sp,
-                color = WatchAmber
-            )
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        if (isRecording) {
-            Chip(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onBookmark()
-                    bookmarkSaved = true
-                },
-                icon = {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_bookmark),
-                        contentDescription = null,
-                        tint = if (bookmarkSaved) WatchEmerald else WatchTextPrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        text = stringResource(if (bookmarkSaved) R.string.bookmark_saved else R.string.action_bookmark),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (bookmarkSaved) WatchEmerald else WatchTextPrimary
-                    )
-                },
-                colors = ChipDefaults.secondaryChipColors(backgroundColor = WatchCardBg),
-                modifier = Modifier.sizeIn(minHeight = 42.dp)
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-        }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            StatusPill(
-                iconRes = R.drawable.ic_history,
-                text = stringResource(R.string.meta_retention_days, retentionDays),
-                tint = WatchTextSecondary
-            )
-            StatusPill(
-                iconRes = R.drawable.ic_storage,
-                text = storageText,
-                tint = WatchTextSecondary
-            )
-            StatusPill(
-                iconRes = if (batteryWarning) R.drawable.ic_warning else R.drawable.ic_battery,
-                text = "${batteryPercent}%",
-                tint = if (batteryWarning) WatchAmber else WatchEmerald
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isRecording) {
+                    Chip(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onBookmark()
+                            bookmarkSaved = true
+                        },
+                        label = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_bookmark),
+                                    contentDescription = null,
+                                    tint = if (bookmarkSaved) WatchEmerald else WatchTextPrimary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = stringResource(if (bookmarkSaved) R.string.bookmark_saved else R.string.action_bookmark),
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (bookmarkSaved) WatchEmerald else WatchTextPrimary
+                                )
+                            }
+                        },
+                        colors = ChipDefaults.secondaryChipColors(backgroundColor = WatchCardBg),
+                        modifier = Modifier
+                            .weight(1f)
+                            .sizeIn(minHeight = 40.dp)
+                    )
+                }
+
+                Chip(
+                    enabled = offBodySensorAvailable,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleWristDetect()
+                    },
+                    label = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .background(
+                                        color = when {
+                                            !offBodySensorAvailable -> WatchAmber
+                                            wristDetectEnabled -> WatchEmerald
+                                            else -> WatchTextSecondary.copy(alpha = 0.55f)
+                                        },
+                                        shape = CircleShape
+                                    )
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (!offBodySensorAvailable) "미지원" else "착용 감지",
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                fontWeight = FontWeight.Medium,
+                                color = if (offBodySensorAvailable) WatchTextPrimary else WatchTextSecondary
+                            )
+                        }
+                    },
+                    colors = ChipDefaults.secondaryChipColors(backgroundColor = WatchCardBg),
+                    modifier = (if (isRecording) Modifier.weight(1f) else Modifier.fillMaxWidth(0.72f))
+                        .sizeIn(minHeight = 40.dp)
+                )
+            }
+
+            Text(
+                text = "${batteryPercent}% · $storageText · ${stringResource(R.string.meta_retention_days, retentionDays)}",
+                maxLines = 1,
+                style = TextStyle(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (batteryWarning) WatchAmber else WatchTextSecondary.copy(alpha = 0.85f),
+                    fontFeatureSettings = "tnum"
+                )
             )
         }
     }

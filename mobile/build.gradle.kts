@@ -13,8 +13,8 @@ android {
         applicationId = "app.wristblackbox"
         minSdk = 26
         targetSdk = 35
-        versionCode = 144
-        versionName = "1.4.4"
+        versionCode = 150
+        versionName = "1.5.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

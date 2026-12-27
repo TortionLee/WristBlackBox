@@ -16,7 +16,7 @@
     <string name="verified_badge">검증 완료</string>
     <string name="tech_details_show">기술 정보 보기</string>
     <string name="tech_details_hide">기술 정보 숨기기</string>
-    <string name="range_banner">시작 선택됨: %1$s · 끝 구간을 눌러 추출</string>
+    <string name="range_banner">구간 시작: %1$s · 끝 구간을 눌러 추출</string>
     <string name="cancel">취소</string>
     <string name="retry_transfer">중단된 구간 다시 가져오기</string>
 </resources>

@@ -6,7 +6,9 @@ import android.media.MediaPlayer
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +44,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +56,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,7 +84,10 @@ import app.wristblackbox.core.model.WatchIndexSnapshot
 import app.wristblackbox.mobile.R
 import app.wristblackbox.mobile.WristBlackBoxMobileApp
 import app.wristblackbox.mobile.data.ImportedClip
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -129,6 +136,21 @@ class MainActivity : ComponentActivity() {
                 val entitlement by app.billingRepository.entitlement.collectAsState()
                 val price by app.billingRepository.formattedPrice.collectAsState()
                 val billingStatus by app.billingRepository.billingStatus.collectAsState()
+                val safFolderName by app.safBackupStore.folderDisplayName.collectAsState()
+                val safAutoSave by app.safBackupStore.autoSaveEnabled.collectAsState()
+                val uiScope = rememberCoroutineScope()
+                val folderPickerLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocumentTree()
+                ) { uri ->
+                    if (uri != null) {
+                        val res = app.safBackupStore.saveFolderUri(uri)
+                        val msg = res.fold(
+                            onSuccess = { name -> "저장 폴더가 연결되었습니다: $name" },
+                            onFailure = { "폴더 권한을 저장하지 못했습니다. 다시 선택해 주세요." }
+                        )
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
                 var selectedTab by remember { mutableIntStateOf(0) }
 
                 DisposableEffect(Unit) {
@@ -242,6 +264,23 @@ class MainActivity : ComponentActivity() {
                                             )
                                         )
                                     },
+                                    onSaveToFolder = { clip ->
+                                        val file = app.clipStore.resolveFile(clip)
+                                        val displayName = app.safBackupStore.buildClipDisplayName(
+                                            clip.startEpochMs,
+                                            clip.eventLabel
+                                        )
+                                        uiScope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                app.safBackupStore.copyClipToFolder(file, displayName)
+                                            }
+                                            val msg = result.fold(
+                                                onSuccess = { "폴더로 저장했습니다: $displayName" },
+                                                onFailure = { it.message ?: "폴더로 저장하지 못했습니다." }
+                                            )
+                                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
                                     onDelete = { clip -> app.clipStore.deleteClip(clip) }
                                 )
                                 2 -> SettingsAndProTab(
@@ -277,6 +316,16 @@ class MainActivity : ComponentActivity() {
                                         app.syncClient.updateWatchSettings(
                                             SettingsUpdatePayload(wristDetectEnabled = enabled)
                                         )
+                                    },
+                                    safFolderName = safFolderName,
+                                    safAutoSave = safAutoSave,
+                                    onPickSafFolder = { folderPickerLauncher.launch(null) },
+                                    onClearSafFolder = {
+                                        app.safBackupStore.clearFolder()
+                                        Toast.makeText(this@MainActivity, "저장 폴더 연결을 해제했습니다.", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onToggleSafAutoSave = { enabled ->
+                                        app.safBackupStore.setAutoSaveEnabled(enabled)
                                     },
                                     onPurchasePro = { app.billingRepository.launchProPurchase(this@MainActivity) },
                                     onRestore = { app.billingRepository.restorePurchases() }
@@ -502,34 +551,52 @@ private fun TimelineTab(
                     snapshot?.let { s ->
                         Spacer(modifier = Modifier.height(12.dp))
                         val freeMb = s.freeStorageBytes / (1024L * 1024L)
+                        val freeText = if (freeMb >= 1024L) {
+                            String.format(Locale.KOREA, "%.1fGB 여유", freeMb / 1024.0)
+                        } else {
+                            "${freeMb}MB 여유"
+                        }
+                        val modeText = when {
+                            s.recordingMode == RecordingMode.CONTINUOUS -> "상시 녹음"
+                            else -> {
+                                val active = s.activeEventLabel?.takeIf { it.isNotBlank() }
+                                if (active != null) "스마트 이벤트 · $active" else "스마트 이벤트"
+                            }
+                        }
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            InfoChip(R.drawable.ic_battery, "${s.batteryPercent}%", if (s.batteryPercent <= s.batteryGuardPercent + 10) AppColors.Amber else AppColors.Emerald)
-                            InfoChip(R.drawable.ic_storage, if (freeMb >= 1024L) String.format(Locale.KOREA, "%.1fGB 여유", freeMb / 1024.0) else "${freeMb}MB 여유", AppColors.TextSecondary)
-                            InfoChip(R.drawable.ic_history, "${s.retentionDays}일 보관", AppColors.TextSecondary)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        val modeText = when {
-                            s.isOffWristWaiting -> "착용 대기 중"
-                            s.recordingMode == RecordingMode.CONTINUOUS -> "상시 녹음 모드"
-                            else -> {
-                                val active = s.activeEventLabel?.takeIf { it.isNotBlank() }
-                                if (active != null) "이벤트 감지 · $active" else "이벤트 감지 대기"
+                            InfoChip(
+                                iconRes = R.drawable.ic_mic,
+                                text = modeText,
+                                tint = if (s.recordingMode == RecordingMode.EVENT_TRIGGERED) AppColors.Primary else AppColors.TextPrimary
+                            )
+                            if (s.isOffWristWaiting) {
+                                InfoChip(
+                                    iconRes = R.drawable.ic_watch,
+                                    text = "착용 대기 중",
+                                    tint = AppColors.Amber
+                                )
                             }
                         }
-                        InfoChip(
-                            iconRes = R.drawable.ic_mic,
-                            text = modeText,
-                            tint = if (s.recordingMode == RecordingMode.EVENT_TRIGGERED) AppColors.Primary else AppColors.TextSecondary
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "배터리 ${s.batteryPercent}% · $freeText · ${s.retentionDays}일 보관",
+                            style = TextStyle(
+                                fontSize = 12.sp,
+                                color = if (s.batteryPercent <= s.batteryGuardPercent + 10) AppColors.Amber else AppColors.TextSecondary,
+                                fontFeatureSettings = "tnum"
+                            )
                         )
                         if (s.isRecording) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedButton(
+                            TextButton(
                                 onClick = onAddBookmark,
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(AppColors.SurfaceVariant, RoundedCornerShape(10.dp))
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_bookmark),
@@ -538,7 +605,7 @@ private fun TimelineTab(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("현재 시점에 북마크 추가")
+                                Text("지금 중요 표시", color = AppColors.TextPrimary)
                             }
                         }
                     }
@@ -578,11 +645,17 @@ private fun TimelineTab(
         snapshot?.segments?.takeIf { it.isNotEmpty() }?.let { allSegs ->
             item {
                 val latestEndMs = allSegs.maxOf { it.endEpochMs }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "빠른 내보내기",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                     listOf(15, 30, 60).forEach { minutes ->
                         val label = if (minutes == 60) "최근 1시간" else "최근 ${minutes}분"
                         FilterChip(
@@ -598,6 +671,7 @@ private fun TimelineTab(
                                 labelColor = AppColors.TextPrimary
                             )
                         )
+                    }
                     }
                 }
             }
@@ -768,7 +842,7 @@ private fun TimelineTab(
                                             color = AppColors.TextPrimary
                                         )
                                         Text(
-                                            text = "${timeFmt.format(Date(firstPart.startEpochMs))} ~ ${shortTimeFmt.format(Date(lastPart.endEpochMs))}",
+                                            text = formatRangeLabel(firstPart.startEpochMs, lastPart.endEpochMs, timeFmt, shortTimeFmt),
                                             style = TextStyle(
                                                 fontSize = 12.sp,
                                                 color = AppColors.TextSecondary,
@@ -809,12 +883,21 @@ private fun TimelineTab(
                                     Text(if (eventParts.size > 1) "전체 가져오기" else "가져오기")
                                 }
                                 if (eventParts.size == 1) {
-                                    IconButton(onClick = { onTogglePin(firstPart) }) {
+                                    OutlinedButton(
+                                        onClick = { onTogglePin(firstPart) },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
                                         Icon(
                                             painter = painterResource(if (firstPart.pinned || entitlement.isProUnlocked) R.drawable.ic_pin else R.drawable.ic_lock),
-                                            contentDescription = if (firstPart.pinned) "고정 해제" else "고정",
+                                            contentDescription = null,
                                             tint = if (firstPart.pinned) AppColors.Emerald else AppColors.TextSecondary,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (firstPart.pinned) "보호됨" else "보호",
+                                            fontSize = 12.sp,
+                                            color = if (firstPart.pinned) AppColors.Emerald else AppColors.TextSecondary
                                         )
                                     }
                                 }
@@ -875,7 +958,7 @@ private fun TimelineTab(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column {
                                         Text(
-                                            text = "${timeFmt.format(Date(seg.startEpochMs))} ~ ${shortTimeFmt.format(Date(seg.endEpochMs))}",
+                                            text = formatRangeLabel(seg.startEpochMs, seg.endEpochMs, timeFmt, shortTimeFmt),
                                             style = TextStyle(
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.SemiBold,
@@ -926,20 +1009,26 @@ private fun TimelineTab(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (rangeStartSeg == null) "가져오기" else "이 범위 추출")
+                                    Text(if (rangeStartSeg == null) "가져오기" else "여기까지 선택")
                                 }
                                 OutlinedButton(
                                     onClick = { rangeStartSeg = if (isRangeStart) null else seg },
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text(if (isRangeStart) "시작 해제" else "범위 시작")
+                                    Text(if (isRangeStart) "선택 취소" else "구간 선택")
                                 }
-                                IconButton(onClick = { onTogglePin(seg) }) {
+                                TextButton(onClick = { onTogglePin(seg) }) {
                                     Icon(
                                         painter = painterResource(if (seg.pinned || entitlement.isProUnlocked) R.drawable.ic_pin else R.drawable.ic_lock),
-                                        contentDescription = if (seg.pinned) "고정 해제" else "고정",
+                                        contentDescription = null,
                                         tint = if (seg.pinned) AppColors.Emerald else AppColors.TextSecondary,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = if (seg.pinned) "보호됨" else "보호",
+                                        fontSize = 12.sp,
+                                        color = if (seg.pinned) AppColors.Emerald else AppColors.TextSecondary
                                     )
                                 }
                             }
@@ -1041,6 +1130,7 @@ private fun ImportedClipsTab(
     clips: List<ImportedClip>,
     resolveFile: (ImportedClip) -> File,
     onShare: (ImportedClip) -> Unit,
+    onSaveToFolder: (ImportedClip) -> Unit,
     onDelete: (ImportedClip) -> Unit
 ) {
     val timeFmt = remember { SimpleDateFormat("M월 d일 HH:mm", Locale.KOREA) }
@@ -1104,7 +1194,7 @@ private fun ImportedClipsTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${timeFmt.format(Date(clip.startEpochMs))} ~ ${shortTimeFmt.format(Date(clip.endEpochMs))}",
+                                text = formatRangeLabel(clip.startEpochMs, clip.endEpochMs, timeFmt, shortTimeFmt),
                                 style = TextStyle(
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -1210,6 +1300,12 @@ private fun ImportedClipsTab(
                                 }
                             }
                             Spacer(modifier = Modifier.weight(1f))
+                            OutlinedButton(
+                                onClick = { onSaveToFolder(clip) },
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("폴더로 보내기", fontSize = 12.sp)
+                            }
                             IconButton(onClick = { onShare(clip) }) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_share),
@@ -1277,6 +1373,11 @@ private fun SettingsAndProTab(
     onSelectRecordingMode: (RecordingMode) -> Unit,
     onSelectEventSensitivity: (EventSensitivity) -> Unit,
     onSelectWristDetect: (Boolean) -> Unit,
+    safFolderName: String?,
+    safAutoSave: Boolean,
+    onPickSafFolder: () -> Unit,
+    onClearSafFolder: () -> Unit,
+    onToggleSafAutoSave: (Boolean) -> Unit,
     onPurchasePro: () -> Unit,
     onRestore: () -> Unit
 ) {
@@ -1590,6 +1691,85 @@ private fun SettingsAndProTab(
         }
 
         item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AppColors.Border, RoundedCornerShape(16.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_storage),
+                            contentDescription = null,
+                            tint = AppColors.Primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "저장 폴더 연동 (Google 드라이브 / 로컬)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = AppColors.TextPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Google 드라이브 또는 원하는 폴더를 한 번 선택해 두면 가져온 녹음이 자동 저장됩니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = if (safFolderName != null) "연결된 폴더: $safFolderName" else "연결된 폴더 없음",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (safFolderName != null) AppColors.Emerald else AppColors.TextSecondary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(AppColors.SurfaceVariant, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onPickSafFolder,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary)
+                        ) {
+                            Text("폴더 선택")
+                        }
+                        if (safFolderName != null) {
+                            OutlinedButton(
+                                onClick = onClearSafFolder,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("연결 해제")
+                            }
+                        }
+                    }
+                    if (safFolderName != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "자동 저장",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = AppColors.TextPrimary
+                            )
+                            Switch(
+                                checked = safAutoSave,
+                                onCheckedChange = onToggleSafAutoSave
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1644,7 +1824,7 @@ private fun gapLabelKo(reason: GapReason): String = when (reason) {
 }
 
 private fun localizeBookmarkLabel(raw: String): String = when {
-    raw.equals("Bookmark", ignoreCase = true) || raw.isBlank() -> "북마크"
+    raw.equals("Bookmark", ignoreCase = true) || raw.isBlank() -> "중요 표시"
     else -> raw
 }
 
@@ -1653,4 +1833,21 @@ private fun formatMs(ms: Long): String {
     val min = totalSec / 60L
     val sec = totalSec % 60L
     return String.format(Locale.KOREA, "%02d:%02d", min, sec)
+}
+
+private fun formatRangeLabel(
+    startEpochMs: Long,
+    endEpochMs: Long,
+    timeFmt: SimpleDateFormat,
+    shortTimeFmt: SimpleDateFormat
+): String {
+    val startFull = timeFmt.format(Date(startEpochMs))
+    val startShort = shortTimeFmt.format(Date(startEpochMs))
+    val endShort = shortTimeFmt.format(Date(endEpochMs))
+    return if (startShort == endShort) {
+        val approxMin = ((endEpochMs - startEpochMs) / 60_000L).coerceAtLeast(1L)
+        "$startFull (약 ${approxMin}분)"
+    } else {
+        "$startFull ~ $endShort"
+    }
 }

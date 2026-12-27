@@ -216,16 +216,16 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.4.4 (code 144)", 'versionName = "1.4.4"' in wear_gradle and 'versionName = "1.4.4"' in mobile_gradle and "versionCode = 144" in wear_gradle and "versionCode = 144" in mobile_gradle)
+check("Version bumped to 1.5.0 (code 150)", 'versionName = "1.5.0"' in wear_gradle and 'versionName = "1.5.0"' in mobile_gradle and "versionCode = 150" in wear_gradle and "versionCode = 150" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
 check("RecordingService integrates WristWearMonitor", "WristWearMonitor" in rec_svc and "pausedByOffWrist" in rec_svc and "착용 대기 중" in rec_svc)
-check("UI has localized wrist toggle (no raw sensor name)", "착용 시 자동" in wear_ui and "착용 시에만 자동 녹음" in main_act and "TYPE_LOW_LATENCY_OFFBODY_DETECT" not in wear_ui and "TYPE_LOW_LATENCY_OFFBODY_DETECT" not in main_act)
+check("UI has localized wrist toggle (no raw sensor name)", "착용 감지" in wear_ui and "착용 시에만 자동 녹음" in main_act and "TYPE_LOW_LATENCY_OFFBODY_DETECT" not in wear_ui and "TYPE_LOW_LATENCY_OFFBODY_DETECT" not in main_act)
 check("EventDetector uses leaky accumulatedLoudMs", "accumulatedLoudMs" in event_kt and "DEFAULT_TRIGGER_DEBOUNCE_MS = 300L" in event_kt)
 check("RecordingService checks STATE_INITIALIZED & VOICE_RECOGNITION", "STATE_INITIALIZED" in rec_svc and "VOICE_RECOGNITION" in rec_svc and "RECORDSTATE_RECORDING" in rec_svc)
 check("RecordingService handles ACTION_RELOAD_SETTINGS", "ACTION_RELOAD_SETTINGS" in rec_svc and "ACTION_RELOAD_SETTINGS" in wear_sync)
-check("WearMainActivity shows live dB readout", "liveDbfs" in wear_ui and "dB · 기준" in wear_ui)
+check("WearMainActivity shows live dB readout", "liveDbfs" in wear_ui and "dB" in wear_ui)
 check("PhoneSyncClient has 120s export timeout", "120_000L" in phone_sync)
 check("PhoneSyncClient has requestEventExport", "fun requestEventExport(" in phone_sync)
 check("Mobile MainActivity has EventGroupEntry & quick presets", "EventGroupEntry" in main_act and "최근 1시간" in main_act and "전체 가져오기" in main_act)
@@ -249,6 +249,14 @@ check("v1.4.3: MainActivity uses prepareAsync & parts.sumOf", "prepareAsync()" i
 check("v1.4.4: WristWearMonitor guards initial cached off-wrist via hasSeenOnWrist", "hasSeenOnWrist" in wrist_kt)
 check("v1.4.4: Wear manifest declares BODY_SENSORS_BACKGROUND", "android.permission.BODY_SENSORS_BACKGROUND" in wear_manifest)
 check("v1.4.4: RecordingService resets eventAudioPausedByFocus in startActiveModeLoop", "eventAudioPausedByFocus = false" in rec_svc)
+
+# 14. v1.5.0 UI Redesign & SAF Backup guards
+saf_kt = (ROOT / "mobile/src/main/kotlin/app/wristblackbox/mobile/data/SafBackupStore.kt").read_text(encoding="utf-8")
+check("v1.5.0: SafBackupStore uses pure DocumentsContract", "DocumentsContract.createDocument" in saf_kt and "takePersistableUriPermission" in saf_kt)
+check("v1.5.0: Mobile UI uses OpenDocumentTree & folder export", "OpenDocumentTree" in main_act and "폴더로 보내기" in main_act and "빠른 내보내기" in main_act)
+check("v1.5.0: Mobile UI replaces 북마크 with 중요 표시", "북마크" not in main_act and "중요 표시" in main_act)
+check("v1.5.0: Mobile UI uses 구간 선택 & 보호 label", "구간 선택" in main_act and "보호됨" in main_act and "formatRangeLabel" in main_act)
+check("v1.5.0: Watch UI uses compact single-screen layout", "착용 감지" in wear_ui and "미지원" in wear_ui)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:
