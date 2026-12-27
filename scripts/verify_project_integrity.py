@@ -216,7 +216,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.5.0 (code 150)", 'versionName = "1.5.0"' in wear_gradle and 'versionName = "1.5.0"' in mobile_gradle and "versionCode = 150" in wear_gradle and "versionCode = 150" in mobile_gradle)
+check("Version bumped to 1.6.0 (code 160)", 'versionName = "1.6.0"' in wear_gradle and 'versionName = "1.6.0"' in mobile_gradle and "versionCode = 160" in wear_gradle and "versionCode = 160" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -257,6 +257,11 @@ check("v1.5.0: Mobile UI uses OpenDocumentTree & folder export", "OpenDocumentTr
 check("v1.5.0: Mobile UI replaces 북마크 with 중요 표시", "북마크" not in main_act and "중요 표시" in main_act)
 check("v1.5.0: Mobile UI uses 구간 선택 & 보호 label", "구간 선택" in main_act and "보호됨" in main_act and "formatRangeLabel" in main_act)
 check("v1.5.0: Watch UI uses compact single-screen layout", "착용 감지" in wear_ui and "미지원" in wear_ui)
+
+# 15. v1.6.0 One-Touch & Multi-Device Compat guards
+check("v1.6.0: WearMainActivity has compact 40mm screen scaling", "isCompactWatch" in wear_ui and "screenHeightDp" in wear_ui)
+check("v1.6.0: WearMainActivity supports ACTION_QUICK_TOGGLE", "ACTION_QUICK_TOGGLE" in wear_ui)
+check("v1.6.0: Mobile library has labeled 공유 button", 'Text("공유"' in main_act)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

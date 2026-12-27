@@ -1299,20 +1299,25 @@ private fun ImportedClipsTab(
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.weight(1f))
+                            OutlinedButton(
+                                onClick = { onShare(clip) },
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_share),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("공유", fontSize = 12.sp)
+                            }
                             OutlinedButton(
                                 onClick = { onSaveToFolder(clip) },
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text("폴더로 보내기", fontSize = 12.sp)
                             }
-                            IconButton(onClick = { onShare(clip) }) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_share),
-                                    contentDescription = "공유",
-                                    tint = AppColors.TextPrimary
-                                )
-                            }
+                            Spacer(modifier = Modifier.weight(1f))
                             IconButton(
                                 onClick = {
                                     if (isActive) releasePlayer()

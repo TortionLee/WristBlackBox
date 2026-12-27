@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -96,6 +97,9 @@ class WearMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val repo = (application as WristBlackBoxWearApp).segmentRepository
+        if (savedInstanceState == null && intent?.action == ACTION_QUICK_TOGGLE) {
+            handleQuickToggle(repo)
+        }
 
         setContent {
             MaterialTheme {
@@ -216,6 +220,37 @@ class WearMainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_QUICK_TOGGLE) {
+            val repo = (application as WristBlackBoxWearApp).segmentRepository
+            handleQuickToggle(repo)
+        }
+    }
+
+    private fun handleQuickToggle(repo: app.wristblackbox.wear.recording.SegmentRepository) {
+        if (!repo.consentAccepted) return
+        val hasAudio = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasAudio) return
+        val isRec = repo.snapshot.value.isRecording
+        val serviceIntent = Intent(this, RecordingService::class.java).apply {
+            action = if (isRec) RecordingService.ACTION_STOP else RecordingService.ACTION_START
+        }
+        if (isRec) {
+            startService(serviceIntent)
+        } else {
+            ContextCompat.startForegroundService(this, serviceIntent)
+        }
+    }
+
+    companion object {
+        const val ACTION_QUICK_TOGGLE = "app.wristblackbox.wear.ACTION_QUICK_TOGGLE"
     }
 }
 
@@ -401,10 +436,18 @@ private fun ControlScreen(
         "${freeMb}MB"
     }
 
+    val isCompactWatch = LocalConfiguration.current.screenHeightDp < 210
+    val topInset = if (isCompactWatch) 24.dp else 28.dp
+    val bottomInset = if (isCompactWatch) 10.dp else 14.dp
+    val heroBoxSize = if (isCompactWatch) 70.dp else 80.dp
+    val heroPulseSize = if (isCompactWatch) 64.dp else 72.dp
+    val heroBtnSize = if (isCompactWatch) 60.dp else 68.dp
+    val chipMinHeight = if (isCompactWatch) 36.dp else 40.dp
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 12.dp, end = 12.dp, top = 28.dp, bottom = 14.dp),
+            .padding(start = 12.dp, end = 12.dp, top = topInset, bottom = bottomInset),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -449,11 +492,11 @@ private fun ControlScreen(
             }
         }
 
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(80.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(heroBoxSize)) {
             if (isRecording) {
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(heroPulseSize)
                         .scale(pulseScale)
                         .background(WatchRecordRed.copy(alpha = 0.20f), CircleShape)
                         .border(1.5.dp, WatchRecordRed.copy(alpha = 0.50f), CircleShape)
@@ -468,7 +511,7 @@ private fun ControlScreen(
                     backgroundColor = if (isRecording) WatchRecordRed else WatchPrimaryBlue,
                     contentColor = Color.White
                 ),
-                modifier = Modifier.size(68.dp)
+                modifier = Modifier.size(heroBtnSize)
             ) {
                 Icon(
                     painter = painterResource(if (isRecording) R.drawable.ic_stop else R.drawable.ic_mic),
@@ -520,7 +563,7 @@ private fun ControlScreen(
                         colors = ChipDefaults.secondaryChipColors(backgroundColor = WatchCardBg),
                         modifier = Modifier
                             .weight(1f)
-                            .sizeIn(minHeight = 40.dp)
+                            .sizeIn(minHeight = chipMinHeight)
                     )
                 }
 
@@ -560,7 +603,7 @@ private fun ControlScreen(
                     },
                     colors = ChipDefaults.secondaryChipColors(backgroundColor = WatchCardBg),
                     modifier = (if (isRecording) Modifier.weight(1f) else Modifier.fillMaxWidth(0.72f))
-                        .sizeIn(minHeight = 40.dp)
+                        .sizeIn(minHeight = chipMinHeight)
                 )
             }
 
