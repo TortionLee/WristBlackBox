@@ -216,7 +216,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.6.2 (code 162)", 'versionName = "1.6.2"' in wear_gradle and 'versionName = "1.6.2"' in mobile_gradle and "versionCode = 162" in wear_gradle and "versionCode = 162" in mobile_gradle)
+check("Version bumped to 1.6.4 (code 164)", 'versionName = "1.6.4"' in wear_gradle and 'versionName = "1.6.4"' in mobile_gradle and "versionCode = 164" in wear_gradle and "versionCode = 164" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -272,6 +272,17 @@ check("v1.6.1: WristWearMonitor has 10s INITIAL_OFF_WRIST_GRACE_MS", "INITIAL_OF
 check("v1.6.2: SegmentRepository uses epoch-seeded monotonic snapshotSeq", "maxOf(snapshotSeqCounter + 1L, System.currentTimeMillis())" in seg_repo)
 check("v1.6.2: PhoneSyncClient resets snapshotSeq on newer updatedAtEpochMs", "lastSnapshotUpdatedAtMs" in phone_sync and "isNewerTimestamp" in phone_sync)
 check("v1.6.2: SettingsAndProTab surfaces syncStatus feedback", "syncStatus: String" in main_act)
+
+# 18. v1.6.3 Timeline Polish guards
+check("v1.6.3: formatRangeLabel supports includeApproxDuration", "includeApproxDuration: Boolean = true" in main_act)
+check("v1.6.3: GapEntry uses formatRangeLabel", "formatRangeLabel(gap.startEpochMs, gap.endEpochMs, timeFmt, shortTimeFmt)" in main_act)
+check("v1.6.3: EventGroupEntry & SegmentEntry hide duplicate duration", "includeApproxDuration = false" in main_act and main_act.count("includeApproxDuration = false") >= 2)
+check("v1.6.3: SegmentEntry buttons prevent wrapping", "PaddingValues(horizontal = 10.dp, vertical = 8.dp)" in main_act and "softWrap = false" in main_act)
+
+# 19. v1.6.4 Sensor Onboarding guards
+check("v1.6.4: WristWearMonitor has static isSensorAvailable(context)", "fun isSensorAvailable(context: Context): Boolean" in wrist_kt)
+check("v1.6.4: WearMainActivity has one-time body_sensors_prompted_once & EXTRA_REQUEST_BODY_SENSORS", "body_sensors_prompted_once" in wear_ui and "EXTRA_REQUEST_BODY_SENSORS" in wear_ui and "cancelBodySensorNotification" in wear_ui)
+check("v1.6.4: WearDataLayerService posts clickable permission notification with FLAG_IMMUTABLE", "wbb_permission_alert" in wear_sync and "FLAG_IMMUTABLE" in wear_sync and "착용 감지 권한 필요" in wear_sync and "POST_NOTIFICATIONS" in wear_sync)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

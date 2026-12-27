@@ -1,8 +1,16 @@
 package app.wristblackbox.wear.sync
 
-import android.content.Intent
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import app.wristblackbox.core.model.ExportErrorPayload
 import app.wristblackbox.core.model.ExportRequest
 import app.wristblackbox.core.model.SettingsUpdatePayload
@@ -13,7 +21,10 @@ import app.wristblackbox.core.slicing.TimeRangeSlicer
 import app.wristblackbox.core.util.Sha256
 import app.wristblackbox.wear.WristBlackBoxWearApp
 import app.wristblackbox.wear.recording.AudioClipExtractor
+import app.wristblackbox.wear.R
 import app.wristblackbox.wear.recording.RecordingService
+import app.wristblackbox.wear.recording.WristWearMonitor
+import app.wristblackbox.wear.ui.WearMainActivity
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
@@ -104,6 +115,17 @@ class WearDataLayerService : WearableListenerService() {
                         Log.e(TAG, "Failed to decode SettingsUpdatePayload", it)
                     }.getOrNull() ?: return@launch
                     repo.applySettingsUpdate(payload)
+                    if (payload.wristDetectEnabled == true &&
+                        WristWearMonitor.isSensorAvailable(this@WearDataLayerService) &&
+                        ContextCompat.checkSelfPermission(
+                            this@WearDataLayerService,
+                            Manifest.permission.BODY_SENSORS
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        postBodySensorPermissionNotification(this@WearDataLayerService)
+                    } else if (payload.wristDetectEnabled == false) {
+                        cancelBodySensorNotification(this@WearDataLayerService)
+                    }
                     if (repo.snapshot.value.isRecording) {
                         runCatching {
                             startService(
@@ -245,6 +267,61 @@ class WearDataLayerService : WearableListenerService() {
 
     companion object {
         private const val TAG = "WBB_SYNC"
+        const val CHANNEL_PERMISSION_ALERT = "wbb_permission_alert"
+        const val NOTIF_ID_BODY_SENSOR_PERMISSION = 4102
+
+        fun postBodySensorPermissionNotification(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                Log.w(TAG, "Skipping permission notification: POST_NOTIFICATIONS not granted")
+                return
+            }
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    CHANNEL_PERMISSION_ALERT,
+                    "권한 안내",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "착용 감지 등 기능 사용에 필요한 권한 안내"
+                }
+                nm.createNotificationChannel(channel)
+            }
+            val launchIntent = Intent(context, WearMainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(WearMainActivity.EXTRA_REQUEST_BODY_SENSORS, true)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                NOTIF_ID_BODY_SENSOR_PERMISSION,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL_PERMISSION_ALERT)
+                .setSmallIcon(R.drawable.ic_stat_recording_dot)
+                .setContentTitle("착용 감지 권한 필요")
+                .setContentText("눌러서 신체 센서 권한을 허용해 주세요")
+                .setContentIntent(pendingIntent)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .build()
+            runCatching {
+                nm.notify(NOTIF_ID_BODY_SENSOR_PERMISSION, notification)
+            }.onFailure {
+                Log.w(TAG, "Failed to post body sensor permission notification", it)
+            }
+        }
+
+        fun cancelBodySensorNotification(context: Context) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            runCatching {
+                nm.cancel(NOTIF_ID_BODY_SENSOR_PERMISSION)
+            }
+        }
 
         suspend fun pushSnapshotToConnectedPhones(context: Context) {
             runCatching {

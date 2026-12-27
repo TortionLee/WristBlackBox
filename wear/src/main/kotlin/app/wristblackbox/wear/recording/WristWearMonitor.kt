@@ -144,5 +144,10 @@ class WristWearMonitor(
         const val DEFAULT_OFF_WRIST_DEBOUNCE_MS = 4_000L
         const val INITIAL_OFF_WRIST_GRACE_MS = 10_000L
         private const val TAG = "WBB_WRIST"
+
+        fun isSensorAvailable(context: Context): Boolean {
+            val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return false
+            return sm.getDefaultSensor(Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT) != null
+        }
     }
 }

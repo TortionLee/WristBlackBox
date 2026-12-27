@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -787,7 +788,7 @@ private fun TimelineTab(
                                         color = gapAccent
                                     )
                                     Text(
-                                        text = "${timeFmt.format(Date(gap.startEpochMs))} ~ ${shortTimeFmt.format(Date(gap.endEpochMs))}",
+                                        text = formatRangeLabel(gap.startEpochMs, gap.endEpochMs, timeFmt, shortTimeFmt),
                                         style = TextStyle(
                                             fontSize = 12.sp,
                                             color = AppColors.TextSecondary,
@@ -867,7 +868,7 @@ private fun TimelineTab(
                                             color = AppColors.TextPrimary
                                         )
                                         Text(
-                                            text = formatRangeLabel(firstPart.startEpochMs, lastPart.endEpochMs, timeFmt, shortTimeFmt),
+                                            text = formatRangeLabel(firstPart.startEpochMs, lastPart.endEpochMs, timeFmt, shortTimeFmt, includeApproxDuration = false),
                                             style = TextStyle(
                                                 fontSize = 12.sp,
                                                 color = AppColors.TextSecondary,
@@ -983,7 +984,7 @@ private fun TimelineTab(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column {
                                         Text(
-                                            text = formatRangeLabel(seg.startEpochMs, seg.endEpochMs, timeFmt, shortTimeFmt),
+                                            text = formatRangeLabel(seg.startEpochMs, seg.endEpochMs, timeFmt, shortTimeFmt, includeApproxDuration = false),
                                             style = TextStyle(
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.SemiBold,
@@ -1009,7 +1010,8 @@ private fun TimelineTab(
                             }
                             Spacer(modifier = Modifier.height(10.dp))
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Button(
@@ -1026,6 +1028,7 @@ private fun TimelineTab(
                                     },
                                     enabled = !isTransferring,
                                     shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary)
                                 ) {
                                     Icon(
@@ -1033,16 +1036,30 @@ private fun TimelineTab(
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (rangeStartSeg == null) "가져오기" else "여기까지 선택")
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (rangeStartSeg == null) "가져오기" else "여기까지 선택",
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                                 OutlinedButton(
                                     onClick = { rangeStartSeg = if (isRangeStart) null else seg },
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                                 ) {
-                                    Text(if (isRangeStart) "선택 취소" else "구간 선택")
+                                    Text(
+                                        text = if (isRangeStart) "선택 취소" else "구간 선택",
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
-                                TextButton(onClick = { onTogglePin(seg) }) {
+                                TextButton(
+                                    onClick = { onTogglePin(seg) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
                                     Icon(
                                         painter = painterResource(if (seg.pinned || entitlement.isProUnlocked) R.drawable.ic_pin else R.drawable.ic_lock),
                                         contentDescription = null,
@@ -1053,6 +1070,8 @@ private fun TimelineTab(
                                     Text(
                                         text = if (seg.pinned) "보호됨" else "보호",
                                         fontSize = 12.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         color = if (seg.pinned) AppColors.Emerald else AppColors.TextSecondary
                                     )
                                 }
@@ -1876,14 +1895,19 @@ private fun formatRangeLabel(
     startEpochMs: Long,
     endEpochMs: Long,
     timeFmt: SimpleDateFormat,
-    shortTimeFmt: SimpleDateFormat
+    shortTimeFmt: SimpleDateFormat,
+    includeApproxDuration: Boolean = true
 ): String {
     val startFull = timeFmt.format(Date(startEpochMs))
     val startShort = shortTimeFmt.format(Date(startEpochMs))
     val endShort = shortTimeFmt.format(Date(endEpochMs))
     return if (startShort == endShort) {
-        val approxMin = ((endEpochMs - startEpochMs) / 60_000L).coerceAtLeast(1L)
-        "$startFull (약 ${approxMin}분)"
+        if (includeApproxDuration) {
+            val approxMin = ((endEpochMs - startEpochMs) / 60_000L).coerceAtLeast(1L)
+            "$startFull (약 ${approxMin}분)"
+        } else {
+            startFull
+        }
     } else {
         "$startFull ~ $endShort"
     }

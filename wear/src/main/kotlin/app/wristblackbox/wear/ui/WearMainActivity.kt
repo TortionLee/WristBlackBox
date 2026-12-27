@@ -1,6 +1,7 @@
 package app.wristblackbox.wear.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -73,6 +74,7 @@ import app.wristblackbox.core.model.RecordingMode
 import app.wristblackbox.wear.R
 import app.wristblackbox.wear.WristBlackBoxWearApp
 import app.wristblackbox.wear.recording.RecordingService
+import app.wristblackbox.wear.recording.WristWearMonitor
 import app.wristblackbox.wear.sync.WearDataLayerService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -94,11 +96,17 @@ private val WatchTextSecondary = Color(0xFF94A3B8)
  * - Icon-paired battery, storage, and retention badges with 100% localized labels.
  */
 class WearMainActivity : ComponentActivity() {
+    private val pendingBodySensorRequest = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val repo = (application as WristBlackBoxWearApp).segmentRepository
         if (savedInstanceState == null && intent?.action == ACTION_QUICK_TOGGLE) {
             handleQuickToggle(repo)
+        }
+        if (intent?.getBooleanExtra(EXTRA_REQUEST_BODY_SENSORS, false) == true) {
+            pendingBodySensorRequest.value = true
+            intent?.removeExtra(EXTRA_REQUEST_BODY_SENSORS)
         }
 
         setContent {
@@ -137,6 +145,7 @@ class WearMainActivity : ComponentActivity() {
                 ) { granted ->
                     if (granted) {
                         repo.wristDetectEnabled = true
+                        WearDataLayerService.cancelBodySensorNotification(context)
                         if (snapshot.isRecording) {
                             context.startService(
                                 Intent(context, RecordingService::class.java).apply {
@@ -147,6 +156,33 @@ class WearMainActivity : ComponentActivity() {
                         uiScope.launch { WearDataLayerService.pushSnapshotToConnectedPhones(context) }
                     } else {
                         Toast.makeText(context, "착용 감지를 사용하려면 신체 센서 권한이 필요합니다.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                val triggerBodySensorFromIntent by pendingBodySensorRequest
+                LaunchedEffect(consentAccepted, hasPermissions, triggerBodySensorFromIntent) {
+                    val hasBodySensors = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.BODY_SENSORS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    val sensorAvailable = WristWearMonitor.isSensorAvailable(context)
+
+                    if (triggerBodySensorFromIntent) {
+                        pendingBodySensorRequest.value = false
+                        if (sensorAvailable && !hasBodySensors) {
+                            Toast.makeText(context, "착용/탈착 감지용 신체 센서 권한을 요청합니다.", Toast.LENGTH_SHORT).show()
+                            bodySensorLauncher.launch(Manifest.permission.BODY_SENSORS)
+                        } else if (hasBodySensors) {
+                            WearDataLayerService.cancelBodySensorNotification(context)
+                            WearDataLayerService.pushSnapshotToConnectedPhones(context)
+                        }
+                    } else if (consentAccepted && hasPermissions && sensorAvailable && !hasBodySensors) {
+                        val prefs = context.getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+                        if (!prefs.getBoolean(KEY_BODY_SENSORS_PROMPTED_ONCE, false)) {
+                            prefs.edit().putBoolean(KEY_BODY_SENSORS_PROMPTED_ONCE, true).apply()
+                            Toast.makeText(context, "착용 감지를 위해 신체 센서 권한을 한 번 요청합니다.", Toast.LENGTH_SHORT).show()
+                            bodySensorLauncher.launch(Manifest.permission.BODY_SENSORS)
+                        }
                     }
                 }
 
@@ -229,6 +265,10 @@ class WearMainActivity : ComponentActivity() {
             val repo = (application as WristBlackBoxWearApp).segmentRepository
             handleQuickToggle(repo)
         }
+        if (intent.getBooleanExtra(EXTRA_REQUEST_BODY_SENSORS, false)) {
+            pendingBodySensorRequest.value = true
+            intent.removeExtra(EXTRA_REQUEST_BODY_SENSORS)
+        }
     }
 
     private fun handleQuickToggle(repo: app.wristblackbox.wear.recording.SegmentRepository) {
@@ -251,6 +291,9 @@ class WearMainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_QUICK_TOGGLE = "app.wristblackbox.wear.ACTION_QUICK_TOGGLE"
+        const val EXTRA_REQUEST_BODY_SENSORS = "app.wristblackbox.wear.EXTRA_REQUEST_BODY_SENSORS"
+        private const val PREFS_UI = "wbb_ui"
+        private const val KEY_BODY_SENSORS_PROMPTED_ONCE = "body_sensors_prompted_once"
     }
 }
 
