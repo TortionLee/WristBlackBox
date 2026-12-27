@@ -216,7 +216,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.6.4 (code 164)", 'versionName = "1.6.4"' in wear_gradle and 'versionName = "1.6.4"' in mobile_gradle and "versionCode = 164" in wear_gradle and "versionCode = 164" in mobile_gradle)
+check("Version bumped to 1.6.5 (code 165)", 'versionName = "1.6.5"' in wear_gradle and 'versionName = "1.6.5"' in mobile_gradle and "versionCode = 165" in wear_gradle and "versionCode = 165" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -283,6 +283,14 @@ check("v1.6.3: SegmentEntry buttons prevent wrapping", "PaddingValues(horizontal
 check("v1.6.4: WristWearMonitor has static isSensorAvailable(context)", "fun isSensorAvailable(context: Context): Boolean" in wrist_kt)
 check("v1.6.4: WearMainActivity has one-time body_sensors_prompted_once & EXTRA_REQUEST_BODY_SENSORS", "body_sensors_prompted_once" in wear_ui and "EXTRA_REQUEST_BODY_SENSORS" in wear_ui and "cancelBodySensorNotification" in wear_ui)
 check("v1.6.4: WearDataLayerService posts clickable permission notification with FLAG_IMMUTABLE", "wbb_permission_alert" in wear_sync and "FLAG_IMMUTABLE" in wear_sync and "착용 감지 권한 필요" in wear_sync and "POST_NOTIFICATIONS" in wear_sync)
+
+# 20. v1.6.5 Brand Icons guards
+for mod in ["wear", "mobile"]:
+    for density in ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"]:
+        p = ROOT / mod / "src/main/res" / density / "ic_launcher_round.png"
+        check(f"Round launcher icon: {mod}/{density}/ic_launcher_round.png", p.is_file(), "Missing round mipmap")
+store_icon = ROOT / "docs/store_assets/icon_512.png"
+check("Store asset icon_512.png exists", store_icon.is_file(), "Missing docs/store_assets/icon_512.png")
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:
