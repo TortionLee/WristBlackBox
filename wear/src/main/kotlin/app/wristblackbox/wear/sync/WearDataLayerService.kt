@@ -153,7 +153,7 @@ class WearDataLayerService : WearableListenerService() {
         }
     }
 
-    private suspend fun handleExportRequest(nodeId: String, request: ExportRequest) = exportMutex.withLock {
+    private suspend fun handleExportRequest(nodeId: String, request: ExportRequest): Unit = exportMutex.withLock {
         val repo = (application as WristBlackBoxWearApp).segmentRepository
         val plan = runCatching {
             slicer.buildSlicePlan(
