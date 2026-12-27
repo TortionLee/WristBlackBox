@@ -1,7 +1,10 @@
 package app.wristblackbox.mobile.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.widget.Toast
@@ -9,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +30,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -62,7 +68,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -85,12 +93,17 @@ import app.wristblackbox.core.model.WatchIndexSnapshot
 import app.wristblackbox.mobile.R
 import app.wristblackbox.mobile.WristBlackBoxMobileApp
 import app.wristblackbox.mobile.data.ImportedClip
+import app.wristblackbox.mobile.recording.PhoneRecordingService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 
@@ -139,6 +152,46 @@ class MainActivity : ComponentActivity() {
                 val billingStatus by app.billingRepository.billingStatus.collectAsState()
                 val safFolderName by app.safBackupStore.folderDisplayName.collectAsState()
                 val safAutoSave by app.safBackupStore.autoSaveEnabled.collectAsState()
+                val phoneRecPrefs = remember { getSharedPreferences("wbb_phone_rec", Context.MODE_PRIVATE) }
+                var primaryDevice by remember { mutableStateOf(phoneRecPrefs.getString("primary_device", "WATCH") ?: "WATCH") }
+                var batteryHandoffEnabled by remember { mutableStateOf(phoneRecPrefs.getBoolean("battery_handoff_enabled", false)) }
+                var handoffTriggeredForLowEpisode by remember { mutableStateOf(false) }
+                val isPhoneRecording by PhoneRecordingService.isRecording.collectAsState()
+                val phoneAudioLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    if (granted) {
+                        PhoneRecordingService.start(this@MainActivity)
+                        Toast.makeText(this@MainActivity, "폰 녹음을 시작합니다.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this@MainActivity, "폰 녹음을 사용하려면 마이크 권한이 필요합니다.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                LaunchedEffect(snapshot?.isRecording, snapshot?.batteryPercent, snapshot?.batteryGuardPercent, batteryHandoffEnabled, isPhoneRecording) {
+                    val snap = snapshot ?: return@LaunchedEffect
+                    if (snap.batteryPercent > snap.batteryGuardPercent + 5) {
+                        handoffTriggeredForLowEpisode = false
+                    }
+                    val hasMic = ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (batteryHandoffEnabled &&
+                        hasMic &&
+                        snap.isRecording &&
+                        snap.batteryPercent <= snap.batteryGuardPercent &&
+                        !isPhoneRecording &&
+                        !handoffTriggeredForLowEpisode
+                    ) {
+                        handoffTriggeredForLowEpisode = true
+                        PhoneRecordingService.start(this@MainActivity)
+                        Toast.makeText(
+                            this@MainActivity,
+                            "워치 배터리 부족(${snap.batteryPercent}%)으로 폰 자동 인계 녹음을 시작합니다.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
                 val uiScope = rememberCoroutineScope()
                 val folderPickerLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.OpenDocumentTree()
@@ -218,7 +271,10 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxSize()
                                 .padding(innerPadding)
                         ) {
-                            when (selectedTab) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                BrandHeaderBar()
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    when (selectedTab) {
                                 0 -> TimelineTab(
                                     snapshot = snapshot,
                                     syncStatus = syncStatus,
@@ -282,6 +338,14 @@ class MainActivity : ComponentActivity() {
                                             Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                                         }
                                     },
+                                    onShareIntegrity = { clip ->
+                                        startActivity(
+                                            Intent.createChooser(
+                                                app.clipStore.buildIntegrityShareIntent(clip),
+                                                "원본 무결성 정보 공유"
+                                            )
+                                        )
+                                    },
                                     onDelete = { clip -> app.clipStore.deleteClip(clip) }
                                 )
                                 2 -> SettingsAndProTab(
@@ -329,9 +393,43 @@ class MainActivity : ComponentActivity() {
                                     onToggleSafAutoSave = { enabled ->
                                         app.safBackupStore.setAutoSaveEnabled(enabled)
                                     },
+                                    onApplyPreset = { payload, label ->
+                                        app.syncClient.updateWatchSettings(payload)
+                                        Toast.makeText(this@MainActivity, "프리셋 적용: $label", Toast.LENGTH_SHORT).show()
+                                    },
+                                    primaryDevice = primaryDevice,
+                                    onSelectPrimaryDevice = { mode ->
+                                        primaryDevice = mode
+                                        phoneRecPrefs.edit().putString("primary_device", mode).apply()
+                                    },
+                                    batteryHandoffEnabled = batteryHandoffEnabled,
+                                    onToggleBatteryHandoff = { enabled ->
+                                        batteryHandoffEnabled = enabled
+                                        phoneRecPrefs.edit().putBoolean("battery_handoff_enabled", enabled).apply()
+                                    },
+                                    isPhoneRecording = isPhoneRecording,
+                                    onTogglePhoneRecording = {
+                                        if (isPhoneRecording) {
+                                            PhoneRecordingService.stop(this@MainActivity)
+                                            Toast.makeText(this@MainActivity, "폰 녹음을 저장했습니다.", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            val hasMic = ContextCompat.checkSelfPermission(
+                                                this@MainActivity,
+                                                Manifest.permission.RECORD_AUDIO
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (hasMic) {
+                                                PhoneRecordingService.start(this@MainActivity)
+                                            } else {
+                                                Toast.makeText(this@MainActivity, "폰 단독/백업 녹음용 마이크 권한을 요청합니다.", Toast.LENGTH_SHORT).show()
+                                                phoneAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                        }
+                                    },
                                     onPurchasePro = { app.billingRepository.launchProPurchase(this@MainActivity) },
                                     onRestore = { app.billingRepository.restorePurchases() }
                                 )
+                                    }
+                                }
                             }
                         }
                     }
@@ -465,7 +563,9 @@ private fun TimelineTab(
     val shortTimeFmt = remember { SimpleDateFormat("HH:mm", Locale.KOREA) }
     var rangeStartSeg by remember { mutableStateOf<AudioSegment?>(null) }
 
-    val timelineEntries = remember(snapshot) {
+    var timeFilter by remember { mutableStateOf(TimeOfDayFilter.ALL) }
+    var sortNewestFirst by remember { mutableStateOf(true) }
+    val timelineEntries = remember(snapshot, timeFilter, sortNewestFirst) {
         if (snapshot == null) {
             emptyList()
         } else {
@@ -746,16 +846,31 @@ private fun TimelineTab(
             }
         }
 
-        if (timelineEntries.isEmpty()) {
+        item {
+            TimeAndSortFilterRow(
+                selectedTime = timeFilter,
+                onSelectTime = { timeFilter = it },
+                newestFirst = sortNewestFirst,
+                onToggleSort = { sortNewestFirst = !sortNewestFirst }
+            )
+        }
+
+        val filteredTimeline = timelineEntries.filter { matchesTimeOfDay(it.sortTimeMs, timeFilter) }
+        val displayedTimeline = if (sortNewestFirst) {
+            filteredTimeline.sortedByDescending { it.sortTimeMs }
+        } else {
+            filteredTimeline.sortedBy { it.sortTimeMs }
+        }
+
+        if (displayedTimeline.isEmpty()) {
             item {
-                EmptyState(
-                    iconRes = R.drawable.ic_watch,
+                BrandEmptyState(
                     message = stringResource(R.string.empty_timeline)
                 )
             }
         } else {
             items(
-                items = timelineEntries,
+                items = displayedTimeline,
                 key = { entry ->
                     when (entry) {
                         is TimelineEntry.EventGroupEntry -> "evt_${entry.eventId}"
@@ -1139,6 +1254,95 @@ private fun InfoChip(iconRes: Int, text: String, tint: Color) {
 }
 
 @Composable
+private fun BrandHeaderBar() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(AppColors.Surface)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_brand_shield),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.45f), CircleShape)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "리스트 블랙박스",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = AppColors.TextPrimary
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFF3B82F6).copy(alpha = 0.40f),
+                            AppColors.Border,
+                            Color(0xFF3B82F6).copy(alpha = 0.12f)
+                        )
+                    )
+                )
+        )
+    }
+}
+
+@Composable
+private fun BrandEmptyState(message: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 52.dp, horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(92.dp)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF3B82F6).copy(alpha = 0.22f),
+                            Color(0xFF1F2633).copy(alpha = 0.35f),
+                            Color.Transparent
+                        )
+                    ),
+                    CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_brand_shield),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .border(1.25.dp, Color(0xFF3B82F6).copy(alpha = 0.45f), CircleShape)
+            )
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = AppColors.TextSecondary,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
 private fun EmptyState(iconRes: Int, message: String) {
     Column(
         modifier = Modifier
@@ -1174,9 +1378,13 @@ private fun ImportedClipsTab(
     clips: List<ImportedClip>,
     resolveFile: (ImportedClip) -> File,
     onShare: (ImportedClip) -> Unit,
+    onShareIntegrity: (ImportedClip) -> Unit,
     onSaveToFolder: (ImportedClip) -> Unit,
     onDelete: (ImportedClip) -> Unit
 ) {
+    var sourceFilter by remember { mutableStateOf(SourceDeviceFilter.ALL) }
+    var timeFilter by remember { mutableStateOf(TimeOfDayFilter.ALL) }
+    var sortNewestFirst by remember { mutableStateOf(true) }
     val timeFmt = remember { SimpleDateFormat("M월 d일 HH:mm", Locale.KOREA) }
     val shortTimeFmt = remember { SimpleDateFormat("HH:mm", Locale.KOREA) }
     var playingClipId by remember { mutableStateOf<String?>(null) }
@@ -1212,7 +1420,42 @@ private fun ImportedClipsTab(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (clips.isEmpty()) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SourceDeviceFilter.entries.forEach { sf ->
+                    FilterChip(
+                        selected = sourceFilter == sf,
+                        onClick = { sourceFilter = sf },
+                        label = { Text(sf.labelKo, maxLines = 1, softWrap = false, fontSize = 12.sp) }
+                    )
+                }
+            }
+        }
+        item {
+            TimeAndSortFilterRow(
+                selectedTime = timeFilter,
+                onSelectTime = { timeFilter = it },
+                newestFirst = sortNewestFirst,
+                onToggleSort = { sortNewestFirst = !sortNewestFirst }
+            )
+        }
+
+        val filteredClips = clips
+            .filter { clip ->
+                when (sourceFilter) {
+                    SourceDeviceFilter.ALL -> true
+                    SourceDeviceFilter.WATCH -> clip.sourceDevice != "PHONE"
+                    SourceDeviceFilter.PHONE -> clip.sourceDevice == "PHONE"
+                }
+            }
+            .filter { matchesTimeOfDay(it.startEpochMs, timeFilter) }
+            .let { list -> if (sortNewestFirst) list.sortedByDescending { it.startEpochMs } else list.sortedBy { it.startEpochMs } }
+
+        if (filteredClips.isEmpty()) {
             item {
                 EmptyState(
                     iconRes = R.drawable.ic_library,
@@ -1220,7 +1463,17 @@ private fun ImportedClipsTab(
                 )
             }
         } else {
-            items(clips, key = { it.requestId }) { clip ->
+            val groupedClips = filteredClips.groupBy { dateGroupLabel(it.startEpochMs) }
+            groupedClips.forEach { (dateLabel, dateClips) ->
+                item(key = "date_$dateLabel") {
+                    Text(
+                        text = dateLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = AppColors.TextSecondary,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 4.dp)
+                    )
+                }
+                items(dateClips, key = { it.requestId }) { clip ->
                 val isActive = playingClipId == clip.requestId
                 var showDetails by remember { mutableStateOf(false) }
 
@@ -1246,7 +1499,15 @@ private fun ImportedClipsTab(
                                     fontFeatureSettings = "tnum"
                                 )
                             )
-                            InfoChip(R.drawable.ic_verified, stringResource(R.string.verified_badge), AppColors.Emerald)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val isPhone = clip.sourceDevice == "PHONE"
+                                InfoChip(
+                                    iconRes = if (isPhone) R.drawable.ic_mic else R.drawable.ic_watch,
+                                    text = if (isPhone) "폰" else "워치",
+                                    tint = if (isPhone) AppColors.Amber else AppColors.Primary
+                                )
+                                InfoChip(R.drawable.ic_verified, stringResource(R.string.verified_badge), AppColors.Emerald)
+                            }
                         }
 
                         if (isActive && totalDurationMs > 0L) {
@@ -1345,7 +1606,8 @@ private fun ImportedClipsTab(
                             }
                             OutlinedButton(
                                 onClick = { onShare(clip) },
-                                shape = RoundedCornerShape(10.dp)
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_share),
@@ -1353,15 +1615,48 @@ private fun ImportedClipsTab(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("공유", fontSize = 12.sp)
+                                Text("공유", fontSize = 12.sp, maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(
                                 onClick = { onSaveToFolder(clip) },
-                                shape = RoundedCornerShape(10.dp)
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                             ) {
-                                Text("폴더로 보내기", fontSize = 12.sp)
+                                Text("폴더로 보내기", fontSize = 12.sp, maxLines = 1, softWrap = false)
                             }
-                            Spacer(modifier = Modifier.weight(1f))
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = { onShareIntegrity(clip) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "무결성 공유",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppColors.Primary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { showDetails = !showDetails },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(if (showDetails) R.string.tech_details_hide else R.string.tech_details_show),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppColors.TextSecondary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = {
                                     if (isActive) releasePlayer()
@@ -1374,17 +1669,6 @@ private fun ImportedClipsTab(
                                     tint = AppColors.RecordRed
                                 )
                             }
-                        }
-
-                        TextButton(
-                            onClick = { showDetails = !showDetails },
-                            modifier = Modifier.align(Alignment.End)
-                        ) {
-                            Text(
-                                text = stringResource(if (showDetails) R.string.tech_details_hide else R.string.tech_details_show),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = AppColors.TextSecondary
-                            )
                         }
 
                         if (showDetails) {
@@ -1407,6 +1691,7 @@ private fun ImportedClipsTab(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -1428,6 +1713,13 @@ private fun SettingsAndProTab(
     onPickSafFolder: () -> Unit,
     onClearSafFolder: () -> Unit,
     onToggleSafAutoSave: (Boolean) -> Unit,
+    onApplyPreset: (SettingsUpdatePayload, String) -> Unit,
+    primaryDevice: String,
+    onSelectPrimaryDevice: (String) -> Unit,
+    batteryHandoffEnabled: Boolean,
+    onToggleBatteryHandoff: (Boolean) -> Unit,
+    isPhoneRecording: Boolean,
+    onTogglePhoneRecording: () -> Unit,
     onPurchasePro: () -> Unit,
     onRestore: () -> Unit
 ) {
@@ -1460,11 +1752,23 @@ private fun SettingsAndProTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = stringResource(R.string.pro_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = AppColors.TextPrimary
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_brand_shield),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.45f), CircleShape)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.pro_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = AppColors.TextPrimary
+                            )
+                        }
                         InfoChip(
                             iconRes = if (entitlement.isProUnlocked) R.drawable.ic_verified else R.drawable.ic_shield,
                             text = if (entitlement.isProUnlocked) "사용 중" else "$formattedPrice · 1회",
@@ -1512,6 +1816,171 @@ private fun SettingsAndProTab(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(stringResource(R.string.pro_restore), color = AppColors.TextSecondary)
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AppColors.Border, RoundedCornerShape(16.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "상황별 원터치 프리셋",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = AppColors.TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "상황에 맞는 녹음 모드·민감도·착용 감지를 한 번에 적용합니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = currentMode == RecordingMode.CONTINUOUS && snapshot?.wristDetectEnabled == false,
+                            onClick = {
+                                onApplyPreset(
+                                    SettingsUpdatePayload(
+                                        recordingMode = RecordingMode.CONTINUOUS,
+                                        eventSensitivity = EventSensitivity.MEDIUM,
+                                        wristDetectEnabled = false
+                                    ),
+                                    "회의·강의"
+                                )
+                            },
+                            label = { Text("회의·강의", maxLines = 1, softWrap = false, fontSize = 12.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = currentMode == RecordingMode.EVENT_TRIGGERED && currentSensitivity == EventSensitivity.MEDIUM && snapshot?.wristDetectEnabled != false,
+                            onClick = {
+                                onApplyPreset(
+                                    SettingsUpdatePayload(
+                                        recordingMode = RecordingMode.EVENT_TRIGGERED,
+                                        eventSensitivity = EventSensitivity.MEDIUM,
+                                        wristDetectEnabled = true
+                                    ),
+                                    "일상 보호"
+                                )
+                            },
+                            label = { Text("일상 보호", maxLines = 1, softWrap = false, fontSize = 12.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = currentMode == RecordingMode.EVENT_TRIGGERED && currentSensitivity == EventSensitivity.HIGH && snapshot?.wristDetectEnabled != false,
+                            onClick = {
+                                onApplyPreset(
+                                    SettingsUpdatePayload(
+                                        recordingMode = RecordingMode.EVENT_TRIGGERED,
+                                        eventSensitivity = EventSensitivity.HIGH,
+                                        wristDetectEnabled = true
+                                    ),
+                                    "야간·외출"
+                                )
+                            },
+                            label = { Text("야간·외출", maxLines = 1, softWrap = false, fontSize = 12.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = currentMode == RecordingMode.CONTINUOUS && currentSensitivity == EventSensitivity.LOW && snapshot?.wristDetectEnabled != false,
+                            onClick = {
+                                onApplyPreset(
+                                    SettingsUpdatePayload(
+                                        recordingMode = RecordingMode.CONTINUOUS,
+                                        eventSensitivity = EventSensitivity.LOW,
+                                        wristDetectEnabled = true
+                                    ),
+                                    "이동 중"
+                                )
+                            },
+                            label = { Text("이동 중", maxLines = 1, softWrap = false, fontSize = 12.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (isPhoneRecording) AppColors.RecordRed.copy(alpha = 0.65f) else AppColors.Border,
+                        RoundedCornerShape(16.dp)
+                    )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "폰 녹음 / 이중 백업",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = AppColors.TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "스마트폰 마이크 권한은 직접 시작하거나 자동 인계를 켰을 때에만 사용되며, 모든 파일은 기기 내에만 저장됩니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("WATCH" to "워치 우선", "PHONE" to "폰 단독", "DUAL" to "이중 백업").forEach { (key, label) ->
+                            FilterChip(
+                                selected = primaryDevice == key,
+                                onClick = { onSelectPrimaryDevice(key) },
+                                label = { Text(label, maxLines = 1, softWrap = false, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "배터리 부족 시 폰 자동 인계",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.TextPrimary
+                        )
+                        Switch(
+                            checked = batteryHandoffEnabled,
+                            onCheckedChange = onToggleBatteryHandoff
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = onTogglePhoneRecording,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isPhoneRecording) AppColors.RecordRed else AppColors.Primary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isPhoneRecording) "폰 녹음 중지 및 저장" else "폰 녹음 시작",
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -1910,5 +2379,82 @@ private fun formatRangeLabel(
         }
     } else {
         "$startFull ~ $endShort"
+    }
+}
+
+private enum class SourceDeviceFilter(val labelKo: String) {
+    ALL("전체"),
+    WATCH("워치"),
+    PHONE("폰")
+}
+
+private enum class TimeOfDayFilter(val labelKo: String) {
+    ALL("전체"),
+    MORNING("오전"),
+    AFTERNOON("오후"),
+    EVENING("저녁"),
+    NIGHT("야간")
+}
+
+private fun matchesTimeOfDay(epochMs: Long, filter: TimeOfDayFilter): Boolean {
+    if (filter == TimeOfDayFilter.ALL) return true
+    val hour = Instant.ofEpochMilli(epochMs)
+        .atZone(ZoneId.systemDefault())
+        .toLocalTime()
+        .hour
+    return when (filter) {
+        TimeOfDayFilter.ALL -> true
+        TimeOfDayFilter.MORNING -> hour in 6..11
+        TimeOfDayFilter.AFTERNOON -> hour in 12..17
+        TimeOfDayFilter.EVENING -> hour in 18..21
+        TimeOfDayFilter.NIGHT -> hour >= 22 || hour < 6
+    }
+}
+
+private fun dateGroupLabel(epochMs: Long): String {
+    val zone = ZoneId.systemDefault()
+    val date = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
+    val today = LocalDate.now(zone)
+    return when (date) {
+        today -> "오늘"
+        today.minusDays(1) -> "어제"
+        else -> "${date.monthValue}월 ${date.dayOfMonth}일"
+    }
+}
+
+@Composable
+private fun TimeAndSortFilterRow(
+    selectedTime: TimeOfDayFilter,
+    onSelectTime: (TimeOfDayFilter) -> Unit,
+    newestFirst: Boolean,
+    onToggleSort: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TimeOfDayFilter.entries.forEach { tf ->
+            FilterChip(
+                selected = selectedTime == tf,
+                onClick = { onSelectTime(tf) },
+                label = { Text(tf.labelKo, maxLines = 1, softWrap = false, fontSize = 11.sp) }
+            )
+        }
+        Spacer(modifier = Modifier.width(4.dp))
+        OutlinedButton(
+            onClick = onToggleSort,
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = if (newestFirst) "최신순" else "오래된순",
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }

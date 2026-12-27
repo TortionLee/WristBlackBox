@@ -103,7 +103,7 @@ for xml_rel in [
 check("Wear FGS microphone declared", 'foregroundServiceType="microphone"' in wear_manifest)
 check("Wear standalone=true", 'com.google.android.wearable.standalone' in wear_manifest and 'android:value="true"' in wear_manifest)
 check("Wear backup disabled", 'android:allowBackup="false"' in wear_manifest)
-check("Mobile does NOT request RECORD_AUDIO", 'RECORD_AUDIO' not in mobile_manifest)
+check("Mobile declares optional PhoneRecordingService FGS mic", "PhoneRecordingService" in mobile_manifest and 'foregroundServiceType="microphone"' in mobile_manifest)
 check("Mobile backup disabled", 'android:allowBackup="false"' in mobile_manifest)
 
 # 5. GitHub Actions YAML & Wrapper & .gitignore checks
@@ -216,7 +216,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.6.5 (code 165)", 'versionName = "1.6.5"' in wear_gradle and 'versionName = "1.6.5"' in mobile_gradle and "versionCode = 165" in wear_gradle and "versionCode = 165" in mobile_gradle)
+check("Version bumped to 1.7.0 (code 170)", 'versionName = "1.7.0"' in wear_gradle and 'versionName = "1.7.0"' in mobile_gradle and "versionCode = 170" in wear_gradle and "versionCode = 170" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -291,6 +291,21 @@ for mod in ["wear", "mobile"]:
         check(f"Round launcher icon: {mod}/{density}/ic_launcher_round.png", p.is_file(), "Missing round mipmap")
 store_icon = ROOT / "docs/store_assets/icon_512.png"
 check("Store asset icon_512.png exists", store_icon.is_file(), "Missing docs/store_assets/icon_512.png")
+
+# 21. v1.6.6 In-App Branding guards
+check("v1.6.6: Mobile ic_brand_shield.png exists", (ROOT / "mobile/src/main/res/drawable-nodpi/ic_brand_shield.png").is_file())
+check("v1.6.6: Wear ic_brand_shield.png exists", (ROOT / "wear/src/main/res/drawable-nodpi/ic_brand_shield.png").is_file())
+check("v1.6.6: Mobile MainActivity uses BrandHeaderBar & BrandEmptyState", "BrandHeaderBar()" in main_act and "BrandEmptyState(" in main_act and "R.drawable.ic_brand_shield" in main_act)
+check("v1.6.6: WearMainActivity displays ic_brand_shield", "R.drawable.ic_brand_shield" in wear_ui)
+
+# 22. v1.7.0 Dual Mode, Filters, Presets & Integrity Share guards
+phone_rec_path = ROOT / "mobile/src/main/kotlin/app/wristblackbox/mobile/recording/PhoneRecordingService.kt"
+check("v1.7.0: PhoneRecordingService.kt exists", phone_rec_path.is_file())
+local_store_kt = (ROOT / "mobile/src/main/kotlin/app/wristblackbox/mobile/data/LocalClipStore.kt").read_text(encoding="utf-8")
+check("v1.7.0: ImportedClip has backward-compat sourceDevice = WATCH", 'val sourceDevice: String = "WATCH"' in local_store_kt)
+check("v1.7.0: LocalClipStore has buildIntegrityShareIntent", "fun buildIntegrityShareIntent(" in local_store_kt)
+check("v1.7.0: Privacy HTML updated to v1.7.0", "Wrist BlackBox v1.7.0" in html)
+check("v1.7.0: MainActivity has scenario presets, time filters & integrity share", "상황별 원터치 프리셋" in main_act and "무결성 공유" in main_act and "폰 녹음 / 이중 백업" in main_act and "최신순" in main_act)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

@@ -13,7 +13,7 @@ object AppColors {
     val Background = Color(0xFF0E1117)
     val Surface = Color(0xFF161B24)
     val SurfaceVariant = Color(0xFF1F2633)
-    val Border = Color(0xFF2B3547)
+    val Border = Color(0xFF2A3444)
     val Primary = Color(0xFF5B8DEF)
     val Emerald = Color(0xFF22C55E)
     val Amber = Color(0xFFF59E0B)

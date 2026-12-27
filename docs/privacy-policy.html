@@ -84,7 +84,7 @@
           <li><code>POST_NOTIFICATIONS</code>: 녹음 상태, 즉시 중지 및 북마크 알림 표시</li>
           <li><code>WAKE_LOCK</code>: 장시간 녹음 중 절전으로 인한 누락 방지 (최대 12시간 제한)</li>
           <li><code>BODY_SENSORS</code> (워치 전용·선택): &lsquo;착용 시에만 자동 녹음&rsquo; 사용 시 손목 착용/탈착 감지용으로만 로컬에서 사용되며 외부로 전송되지 않습니다.</li>
-          <li><em>스마트폰 컴패니언 앱은 마이크 권한(<code>RECORD_AUDIO</code>)을 요청하지 않습니다.</em></li>
+          <li><code>RECORD_AUDIO</code> (스마트폰·선택): 사용자가 &lsquo;폰 단독 녹음&rsquo; 또는 &lsquo;이중 백업/배터리 부족 자동 인계&rsquo; 기능을 직접 실행할 때에만 요청되며, 녹음 파일은 외부 서버로 전송되지 않고 기기 내에만 저장됩니다.</li>
         </ul>
 
         <h3>보관 기간·파기 및 결제</h3>
@@ -124,7 +124,7 @@
           <li><code>POST_NOTIFICATIONS</code>: Displays recording status, Stop, and Bookmark actions.</li>
           <li><code>WAKE_LOCK</code>: Prevents CPU sleep gaps during long recordings (12h safety cap).</li>
           <li><code>BODY_SENSORS</code> (Watch only, optional): Used locally to detect wrist on/off-body state for auto-pause/resume when enabled. Never transmitted off-device.</li>
-          <li><em>The phone companion app does NOT request <code>RECORD_AUDIO</code>.</em></li>
+          <li><code>RECORD_AUDIO</code> (Phone, optional): Requested only when you explicitly start phone standalone recording or enable dual-backup / low-battery handoff. Audio stays strictly on-device and is never uploaded to any server.</li>
         </ul>
 
         <h3>Retention, Deletion &amp; Billing</h3>
@@ -146,7 +146,7 @@
     </main>
 
     <footer>
-      Contact: <span id="contact">[출시 전 개발자 이메일 입력 / Developer support email]</span> · Wrist BlackBox v1.4.3
+      Contact: <span id="contact">[출시 전 개발자 이메일 입력 / Developer support email]</span> · Wrist BlackBox v1.7.0
     </footer>
   </div>
 

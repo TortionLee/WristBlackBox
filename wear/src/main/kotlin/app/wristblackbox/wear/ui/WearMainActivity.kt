@@ -17,6 +17,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -46,9 +47,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -307,19 +310,15 @@ private fun ConsentScreen(onAccept: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Box(
+            Image(
+                painter = painterResource(R.drawable.ic_brand_shield),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(36.dp)
-                    .background(WatchPrimaryBlue.copy(alpha = 0.2f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_shield),
-                    contentDescription = null,
-                    tint = WatchPrimaryBlue,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.50f), CircleShape)
+            )
         }
         item {
             Text(
@@ -504,16 +503,33 @@ private fun ControlScreen(
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = statusText,
-                maxLines = 1,
-                style = TextStyle(
-                    fontSize = if (isRecording) 14.sp else 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isRecording) WatchRecordRed else WatchTextSecondary,
-                    fontFeatureSettings = "tnum"
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (!isRecording) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_brand_shield),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .border(0.75.dp, Color(0xFF64748B).copy(alpha = 0.65f), CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                }
+                Text(
+                    text = statusText,
+                    maxLines = 1,
+                    style = TextStyle(
+                        fontSize = if (isRecording) 14.sp else 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isRecording) WatchRecordRed else WatchTextSecondary,
+                        fontFeatureSettings = "tnum"
+                    )
                 )
-            )
+            }
             if (isRecording && !isOffWristWaiting && recordingMode == RecordingMode.EVENT_TRIGGERED) {
                 val isAbove = liveDbfs >= eventSensitivity.thresholdDbfs
                 val dbText = String.format(
@@ -543,6 +559,12 @@ private fun ControlScreen(
                         .scale(pulseScale)
                         .background(WatchRecordRed.copy(alpha = 0.20f), CircleShape)
                         .border(1.5.dp, WatchRecordRed.copy(alpha = 0.50f), CircleShape)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(heroBtnSize + 8.dp)
+                        .border(1.25.dp, Color(0xFF3B82F6).copy(alpha = 0.45f), CircleShape)
                 )
             }
             Button(

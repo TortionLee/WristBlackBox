@@ -13,8 +13,8 @@ android {
         applicationId = "app.wristblackbox"
         minSdk = 30 // Wear OS 3.0+
         targetSdk = 35
-        versionCode = 165
-        versionName = "1.6.5"
+        versionCode = 170
+        versionName = "1.7.0"
 
         ndk {
             // Wear OS 64-bit compliance (required Sep 15, 2026)

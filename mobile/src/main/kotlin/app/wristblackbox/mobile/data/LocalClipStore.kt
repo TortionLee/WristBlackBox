@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Serializable
 data class ImportedClip(
@@ -21,7 +24,8 @@ data class ImportedClip(
     val sha256Hex: String,
     val importedAtEpochMs: Long,
     val eventId: String? = null,
-    val eventLabel: String? = null
+    val eventLabel: String? = null,
+    val sourceDevice: String = "WATCH"
 )
 
 /**
@@ -87,6 +91,32 @@ class LocalClipStore(private val context: Context) {
             type = "audio/mp4"
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    fun buildIntegrityShareIntent(clip: ImportedClip): Intent {
+        val fullFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA)
+        val deviceKo = if (clip.sourceDevice == "PHONE") "폰" else "워치"
+        val durationSec = ((clip.endEpochMs - clip.startEpochMs) / 1000L).coerceAtLeast(1L)
+        val durationText = if (durationSec >= 60L) {
+            "${durationSec / 60L}분 ${durationSec % 60L}초"
+        } else {
+            "${durationSec}초"
+        }
+        val sizeMb = String.format(Locale.KOREA, "%.2f MB", clip.sizeBytes / (1024.0 * 1024.0))
+        val body = buildString {
+            appendLine("[리스트 블랙박스 원본 무결성 정보]")
+            appendLine("파일명: ${clip.fileName}")
+            appendLine("녹음 기기: $deviceKo")
+            appendLine("녹음 구간: ${fullFmt.format(Date(clip.startEpochMs))} ~ ${fullFmt.format(Date(clip.endEpochMs))}")
+            appendLine("녹음 길이: $durationText")
+            appendLine("파일 크기: $sizeMb")
+            append("SHA-256: ${clip.sha256Hex}")
+        }
+        return Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "리스트 블랙박스 무결성 정보 (${clip.fileName})")
+            putExtra(Intent.EXTRA_TEXT, body)
         }
     }
 
