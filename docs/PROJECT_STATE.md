@@ -11,7 +11,8 @@
   - URL: https://github.com/TortionLee/WristBlackBox/actions/runs/52344722558
   - Artifacts: `debug-apks` (`24.6 MB`), `core-test-and-lint-reports` (`74 KB`)
   - *참고 주석(Warning/Notice):* Node.js 20 deprecated 경고 1건, Gradle 8.10.2 업데이트 안내 1건 (빌드 성공에 영향 없음)
-- **문서·거버넌스 정비:** `v1.7.4` 코드 및 버전 번호는 변경하지 않고 저장소 문서/거버넌스만 정본화.
+- **문서·거버넌스 정비:** `d1eed4a` (`main`) · **Android Cloud CI #31 — SUCCESS** (`52346838312`, `1m 58s`, `debug-apks` `24.6 MB`, `core-test-and-lint-reports` `74 KB`)
+- **Git 태그:** `v1.7.4` → `fd766fe` 확인 완료.
 
 ## 2. 완료된 핵심 기능 (`v1.7.4` 기준)
 - 워치 단독 녹음(상시 / 스마트 이벤트), 15초 Pre-Roll, 60초 Hangover, 60분 분할.
@@ -45,10 +46,14 @@
 
 ## 5. 우선순위 To-Do
 - **[P0]** `v1.7.4` 실기기 설치 후 위 **3절 4개 시나리오** 검증
-- **[P0]** `v1.7.4` Git 태그(`git tag -a v1.7.4`) 푸시
+- **[완료]** `v1.7.4` Git 태그(`fd766fe`) 푸시 및 CI #31(`d1eed4a`) 통과
 - **[P1]** 공개 지원 이메일 확정 및 `privacy-policy.html` 갱신
 - **[P1]** 릴리스 키스토어 + Play Console 설정 및 스크린샷 제작
 - **[P2]** Node.js 20 deprecation 대비 GitHub Actions 워크플로 액션 버전 업데이트 검토
+
+### 차기 버전 로드맵 참조 (`docs/MASTER_PLAN.md` 10절)
+- **`v1.8` (출시 전 우선):** Wear OS Tile & 컴플리케이션 원탭 실행, 재생 화면 ±10초 이동 · 음량 증폭, 파형 스크러빙 · 무음 스킵 재생, 생체/PIN 앱 잠금.
+- **`v2.0` (AI Pack 구독형):** 한국어 STT · 화자 분리 · 요약 · 대화 검색/질문 (DayHack 대응, 월 쿼터 적용), `drive.file` OAuth 자동 클라우드 백업.
 
 ## 6. 다음 재개 지점 (Exact Next Resume Point)
 - `WristBlackBox_repo_governance_sync.zip` 적용·푸시 및 `v1.7.4` 태그 완료 후, **`v1.7.4` debug-apk**로 실기기(특히 **10.9 MB 전송** · **카메라 17초+ 양보** · **Samsung One UI `ACTION_RESUME`**) 테스트 결과를 공유받아 `v1.7.5` 또는 출시 준비(`v1.8.0`)로 진행한다.
