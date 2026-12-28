@@ -782,6 +782,8 @@ class RecordingService : Service() {
             stopRecordingAndSelf()
             return
         }
+        repository.setOffWristWaiting(false)
+        repository.setActiveEventLabel(null)
         acquireWakeLock()
         requestAudioFocus()
         activeMode = repository.recordingMode

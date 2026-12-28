@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -231,6 +232,12 @@ class WearDataLayerService : WearableListenerService() {
 
         val channelClient = Wearable.getChannelClient(this)
         var openedChannel: com.google.android.gms.wearable.ChannelClient.Channel? = null
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wakeLock = powerManager?.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "WristBlackBox:ExportWakeLock"
+        )
+        runCatching { wakeLock?.acquire(5 * 60_000L) }
         try {
             repo.attachTransferManifest(manifest)
             val msgClient = Wearable.getMessageClient(this)
@@ -246,17 +253,23 @@ class WearDataLayerService : WearableListenerService() {
                 .await()
             openedChannel = channel
             val outStream = channelClient.getOutputStream(channel).await()
-            outFile.inputStream().buffered().use { input ->
-                outStream.use { output -> input.copyTo(output) }
+            outFile.inputStream().buffered(64 * 1024).use { input ->
+                outStream.use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                    output.flush()
+                }
             }
             Log.d(TAG, "Channel stream finished requestId=${request.requestId}")
         } catch (e: Exception) {
             Log.e(TAG, "Export channel failed requestId=${request.requestId}", e)
             repo.failTransfer(request.requestId)
-            sendExportError(nodeId, request.requestId, "오디오 전송 중 연결이 끊어졌습니다.")
+            sendExportError(nodeId, request.requestId, "오디오 전송 중 연결이 끊어졌습니다. (워치 원본 보존됨)")
         } finally {
             openedChannel?.let { ch -> runCatching { channelClient.close(ch) } }
             runCatching { outFile.delete() }
+            runCatching {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+            }
         }
     }
 

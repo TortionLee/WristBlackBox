@@ -136,6 +136,16 @@ private sealed interface TimelineEntry {
 }
 
 class MainActivity : ComponentActivity() {
+    private val pendingHandoffNonce = mutableIntStateOf(0)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(PhoneRecordingService.EXTRA_START_PHONE_HANDOFF, false)) {
+            pendingHandoffNonce.intValue += 1
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as WristBlackBoxMobileApp
@@ -174,8 +184,9 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this@MainActivity, "폰 녹음을 사용하려면 마이크 권한이 필요합니다.", Toast.LENGTH_SHORT).show()
                     }
                 }
-                // Handle one-tap fallback notification launch (Android 14+ foreground transition)
-                LaunchedEffect(Unit) {
+                // Handle one-tap fallback notification launch (cold start & SINGLE_TOP onNewIntent)
+                val handoffNonce by pendingHandoffNonce
+                LaunchedEffect(handoffNonce) {
                     if (intent?.getBooleanExtra(PhoneRecordingService.EXTRA_START_PHONE_HANDOFF, false) == true) {
                         intent.removeExtra(PhoneRecordingService.EXTRA_START_PHONE_HANDOFF)
                         val hasMic = ContextCompat.checkSelfPermission(
@@ -722,7 +733,7 @@ private fun TimelineTab(
                         val modeText = when {
                             s.recordingMode == RecordingMode.CONTINUOUS -> "상시 녹음"
                             else -> {
-                                val active = s.activeEventLabel?.takeIf { it.isNotBlank() }
+                                val active = s.activeEventLabel?.takeIf { it.isNotBlank() && !(!s.isOffWristWaiting && it == "착용 대기 중") }
                                 if (active != null) "스마트 이벤트 · $active" else "스마트 이벤트"
                             }
                         }

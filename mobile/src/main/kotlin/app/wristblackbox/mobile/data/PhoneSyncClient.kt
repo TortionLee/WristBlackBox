@@ -492,8 +492,30 @@ class PhoneSyncClient(
         try {
             withTimeout(EXPORT_TIMEOUT_MS) {
                 val input = channelClient.getInputStream(channel).await()
-                tempFile.outputStream().buffered().use { out ->
-                    input.use { src -> src.copyTo(out) }
+                tempFile.outputStream().buffered(64 * 1024).use { out ->
+                    input.use { src ->
+                        val buffer = ByteArray(64 * 1024)
+                        var totalRead = 0L
+                        var lastProgressMs = 0L
+                        while (true) {
+                            val read = src.read(buffer)
+                            if (read == -1) break
+                            out.write(buffer, 0, read)
+                            totalRead += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastProgressMs >= 1_200L) {
+                                lastProgressMs = now
+                                val readMb = totalRead / (1024.0 * 1024.0)
+                                _syncStatus.value = if (manifest.sizeBytes > 0L) {
+                                    val expectedMb = manifest.sizeBytes / (1024.0 * 1024.0)
+                                    String.format(java.util.Locale.KOREA, "오디오 수신 중 (%.1f / %.1f MB)", readMb, expectedMb)
+                                } else {
+                                    String.format(java.util.Locale.KOREA, "오디오 수신 중 (%.1f MB)", readMb)
+                                }
+                            }
+                        }
+                        out.flush()
+                    }
                 }
             }
             val receivedBytes = tempFile.length()
@@ -608,7 +630,7 @@ class PhoneSyncClient(
     companion object {
         private const val TAG = "WBB_SYNC"
         private const val INDEX_TIMEOUT_MS = 10_000L
-        private const val EXPORT_TIMEOUT_MS = 120_000L
+        private const val EXPORT_TIMEOUT_MS = 300_000L
         private const val STALE_MAP_TTL_MS = 180_000L
     }
 }
