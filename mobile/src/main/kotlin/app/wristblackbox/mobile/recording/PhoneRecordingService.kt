@@ -81,6 +81,7 @@ class PhoneRecordingService : Service() {
 
     private var silenceDebounceJob: Job? = null
     private var resumeJob: Job? = null
+    private var legacyModePollJob: Job? = null
     private var foregroundStarted = false
     private var isSilencedByOtherApp = false
 
@@ -261,6 +262,15 @@ class PhoneRecordingService : Service() {
         Log.d(TAG, "Phone recording segment saved reqId=$reqId bytes=${clip.sizeBytes}")
     }
 
+    @Suppress("DEPRECATION")
+    private fun createMediaRecorder(): MediaRecorder {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(this)
+        } else {
+            MediaRecorder()
+        }
+    }
+
     private fun registerAudioArbitrationCallbacks() {
         val am = audioManager ?: return
 
@@ -271,6 +281,20 @@ class PhoneRecordingService : Service() {
             modeChangedListener = listener
             runCatching { am.addOnModeChangedListener(mainExecutor, listener) }
                 .onFailure { Log.w(TAG, "Failed to register OnModeChangedListener", it) }
+        } else {
+            // API 30 and below lack OnModeChangedListener; poll audioManager.mode every 1s while active.
+            legacyModePollJob?.cancel()
+            legacyModePollJob = serviceScope.launch {
+                var lastMode = am.mode
+                while (true) {
+                    delay(LEGACY_MODE_POLL_MS)
+                    val mode = am.mode
+                    if (mode != lastMode) {
+                        lastMode = mode
+                        onAudioModeChanged(mode)
+                    }
+                }
+            }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -295,6 +319,8 @@ class PhoneRecordingService : Service() {
             }
             modeChangedListener = null
         }
+        legacyModePollJob?.cancel()
+        legacyModePollJob = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             recordingCallback?.let { cb ->
                 runCatching { am.unregisterAudioRecordingCallback(cb) }
@@ -503,6 +529,7 @@ class PhoneRecordingService : Service() {
         private const val NOTIF_ID = 4201
         private const val NOTIF_ID_HANDOFF_FALLBACK = 4202
         private const val OTHER_MIC_DEBOUNCE_MS = 750L
+        private const val LEGACY_MODE_POLL_MS = 1_000L
         private val RESUME_BACKOFF_MS = listOf(2_000L, 5_000L, 10_000L)
 
         const val ACTION_START = "app.wristblackbox.mobile.ACTION_PHONE_REC_START"

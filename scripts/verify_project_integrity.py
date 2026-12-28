@@ -226,7 +226,7 @@ check("EventDetector uses leaky accumulatedLoudMs", "accumulatedLoudMs" in event
 check("RecordingService checks STATE_INITIALIZED & VOICE_RECOGNITION", "STATE_INITIALIZED" in rec_svc and "VOICE_RECOGNITION" in rec_svc and "RECORDSTATE_RECORDING" in rec_svc)
 check("RecordingService handles ACTION_RELOAD_SETTINGS", "ACTION_RELOAD_SETTINGS" in rec_svc and "ACTION_RELOAD_SETTINGS" in wear_sync)
 check("WearMainActivity shows live dB readout", "liveDbfs" in wear_ui and "dB" in wear_ui)
-check("PhoneSyncClient has 120s export timeout", "120_000L" in phone_sync)
+check("PhoneSyncClient has 300s export timeout", "300_000L" in phone_sync)
 check("PhoneSyncClient has requestEventExport", "fun requestEventExport(" in phone_sync)
 check("Mobile MainActivity has EventGroupEntry & quick presets", "EventGroupEntry" in main_act and "최근 1시간" in main_act and "전체 가져오기" in main_act)
 check("Mobile MainActivity maps SILENCE_SKIPPED to KO", 'GapReason.SILENCE_SKIPPED -> "무음 대기"' in main_act)
@@ -330,6 +330,12 @@ check("v1.7.3: PATH_BATTERY_HANDOFF declared", "PATH_BATTERY_HANDOFF" in proto_k
 check("v1.7.3: PhoneStartReason & PhoneRecState enums present", "enum class PhoneStartReason" in phone_rec_kt and "enum class PhoneRecState" in phone_rec_kt)
 check("v1.7.3: Staged resume backoff 2s/5s/10s present", "listOf(2_000L, 5_000L, 10_000L)" in phone_rec_kt)
 check("v1.7.3: MainActivity displays getPhoneCardStatusLabel", "getPhoneCardStatusLabel(" in main_act)
+check("v1.7.3: MainActivity handles EXTRA_START_PHONE_HANDOFF in onNewIntent", "override fun onNewIntent(" in main_act and "pendingHandoffNonce" in main_act)
+check("v1.7.3: PhoneRecordingService polls audioManager.mode on API < 31", "LEGACY_MODE_POLL_MS = 1_000L" in phone_rec_kt and "legacyModePollJob" in phone_rec_kt)
+check("v1.7.3: PhoneRecordingService defines createMediaRecorder()", "fun createMediaRecorder(): MediaRecorder" in phone_rec_kt)
+check("v1.7.3: WearDataLayerService acquires PARTIAL_WAKE_LOCK & 64KB flush", "PARTIAL_WAKE_LOCK" in wear_sync and "ExportWakeLock" in wear_sync and "64 * 1024" in wear_sync and "output.flush()" in wear_sync)
+check("v1.7.3: PhoneSyncClient uses 300s export timeout & 64KB progress loop", "300_000L" in phone_sync and "64 * 1024" in phone_sync and "오디오 수신 중" in phone_sync)
+check("v1.7.3: handleOnWrist clears activeEventLabel & UI guards stale label", "repository.setActiveEventLabel(null)" in rec_svc and 'it == "착용 대기 중"' in main_act)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:
