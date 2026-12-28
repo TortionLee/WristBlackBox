@@ -518,9 +518,9 @@ private fun ControlScreen(
     val isCompactWatch = LocalConfiguration.current.screenHeightDp < 210
     val topInset = if (isCompactWatch) 24.dp else 28.dp
     val bottomInset = if (isCompactWatch) 10.dp else 14.dp
-    val heroBoxSize = if (isCompactWatch) 70.dp else 80.dp
-    val heroPulseSize = if (isCompactWatch) 64.dp else 72.dp
-    val heroBtnSize = if (isCompactWatch) 60.dp else 68.dp
+    val heroBoxSize = if (isCompactWatch) 58.dp else 66.dp
+    val heroPulseSize = if (isCompactWatch) 54.dp else 61.dp
+    val heroBtnSize = if (isCompactWatch) 50.dp else 56.dp
     val chipMinHeight = if (isCompactWatch) 36.dp else 40.dp
 
     val ambientGlowColor = when {
@@ -553,7 +553,11 @@ private fun ControlScreen(
             else -> "${stringResource(R.string.status_idle)} · $modeShort"
         }
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.height(if (isCompactWatch) 36.dp else 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
@@ -782,6 +786,7 @@ private fun WatchSettingsScreen(
 ) {
     val isCompact = LocalConfiguration.current.screenHeightDp < 210
     val scroll = rememberScrollState()
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -789,7 +794,7 @@ private fun WatchSettingsScreen(
             .padding(
                 start = 14.dp,
                 end = 14.dp,
-                top = if (isCompact) 28.dp else 34.dp,
+                top = if (isCompact) 34.dp else 40.dp,
                 bottom = 28.dp
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -932,6 +937,22 @@ private fun WatchSettingsScreen(
                 .fillMaxWidth(0.75f)
                 .sizeIn(minHeight = 36.dp)
         )
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(if (isCompact) 32.dp else 38.dp)
+            .align(Alignment.TopCenter)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        WatchOledBlack,
+                        WatchOledBlack.copy(alpha = 0.72f),
+                        Color.Transparent
+                    )
+                )
+            )
+    )
     }
 }
 

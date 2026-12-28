@@ -216,7 +216,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.7.3 (code 173)", 'versionName = "1.7.3"' in wear_gradle and 'versionName = "1.7.3"' in mobile_gradle and "versionCode = 173" in wear_gradle and "versionCode = 173" in mobile_gradle)
+check("Version bumped to 1.7.4 (code 174)", 'versionName = "1.7.4"' in wear_gradle and 'versionName = "1.7.4"' in mobile_gradle and "versionCode = 174" in wear_gradle and "versionCode = 174" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -254,7 +254,7 @@ check("v1.4.4: RecordingService resets eventAudioPausedByFocus in startActiveMod
 saf_kt = (ROOT / "mobile/src/main/kotlin/app/wristblackbox/mobile/data/SafBackupStore.kt").read_text(encoding="utf-8")
 check("v1.5.0: SafBackupStore uses pure DocumentsContract", "DocumentsContract.createDocument" in saf_kt and "takePersistableUriPermission" in saf_kt)
 check("v1.5.0: Mobile UI uses OpenDocumentTree & folder export", "OpenDocumentTree" in main_act and "폴더로 보내기" in main_act and "빠른 내보내기" in main_act)
-check("v1.5.0: Mobile UI replaces 북마크 with 중요 표시", "북마크" not in main_act and "중요 표시" in main_act)
+check("v1.5.0: Mobile UI replaces 북마크 with 지금 체크핀", "북마크" not in main_act and "지금 체크핀" in main_act)
 check("v1.5.0: Mobile UI uses 구간 선택 & 보호 label", "구간 선택" in main_act and "보호됨" in main_act and "formatRangeLabel" in main_act)
 check("v1.5.0: Watch UI uses compact single-screen layout", "착용 감지" in wear_ui and "미지원" in wear_ui)
 
@@ -336,6 +336,14 @@ check("v1.7.3: PhoneRecordingService defines createMediaRecorder()", "fun create
 check("v1.7.3: WearDataLayerService acquires PARTIAL_WAKE_LOCK & 64KB flush", "PARTIAL_WAKE_LOCK" in wear_sync and "ExportWakeLock" in wear_sync and "64 * 1024" in wear_sync and "output.flush()" in wear_sync)
 check("v1.7.3: PhoneSyncClient uses 300s export timeout & 64KB progress loop", "300_000L" in phone_sync and "64 * 1024" in phone_sync and "오디오 수신 중" in phone_sync)
 check("v1.7.3: handleOnWrist clears activeEventLabel & UI guards stale label", "repository.setActiveEventLabel(null)" in rec_svc and 'it == "착용 대기 중"' in main_act)
+
+# 26. v1.7.4 Watch Polish & Checkpin Naming guards
+wear_ko_xml = (ROOT / "wear/src/main/res/values-ko/strings.xml").read_text(encoding="utf-8")
+check("v1.7.4: Watch strings use 체크핀 & 체크핀 저장됨", ">체크핀<" in wear_ko_xml and ">체크핀 저장됨<" in wear_ko_xml)
+check("v1.7.4: Mobile UI uses 체크핀 & 지금 체크핀", 'addRemoteBookmark("체크핀")' in main_act and 'Text("지금 체크핀"' in main_act and '"중요 표시"' not in main_act)
+check("v1.7.4: Watch hero button scaled to 50/56.dp", "50.dp else 56.dp" in wear_ui and "54.dp else 61.dp" in wear_ui and "58.dp else 66.dp" in wear_ui)
+check("v1.7.4: Watch header fixed 2-line height", "Modifier.height(if (isCompactWatch) 36.dp else 40.dp)" in wear_ui)
+check("v1.7.4: WatchSettingsScreen top gradient scrim under TimeText", "WatchOledBlack.copy(alpha = 0.72f)" in wear_ui and "Alignment.TopCenter" in wear_ui)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

@@ -294,7 +294,7 @@ class MainActivity : ComponentActivity() {
                                     entitlement = entitlement,
                                     onRefresh = { app.syncClient.requestIndexRefresh() },
                                     onRetryExport = { app.syncClient.retryLastExport() },
-                                    onAddBookmark = { app.syncClient.addRemoteBookmark("중요 지점") },
+                                    onAddBookmark = { app.syncClient.addRemoteBookmark("체크핀") },
                                     onExportRange = { startMs, endMs ->
                                         val durationMs = (endMs - startMs).coerceAtLeast(0L)
                                         if (EntitlementManager.canExportDuration(durationMs, entitlement)) {
@@ -779,7 +779,7 @@ private fun TimelineTab(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("지금 중요 표시", color = AppColors.TextPrimary)
+                                Text("지금 체크핀", color = AppColors.TextPrimary)
                             }
                         }
                     }
@@ -2464,7 +2464,7 @@ private fun gapLabelKo(reason: GapReason): String = when (reason) {
 }
 
 private fun localizeBookmarkLabel(raw: String): String = when {
-    raw.equals("Bookmark", ignoreCase = true) || raw.isBlank() -> "중요 표시"
+    raw.equals("Bookmark", ignoreCase = true) || raw.isBlank() -> "체크핀"
     else -> raw
 }
 
