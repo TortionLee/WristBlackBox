@@ -95,7 +95,9 @@ import app.wristblackbox.mobile.BuildConfig
 import app.wristblackbox.mobile.R
 import app.wristblackbox.mobile.WristBlackBoxMobileApp
 import app.wristblackbox.mobile.data.ImportedClip
+import app.wristblackbox.mobile.recording.PhoneRecState
 import app.wristblackbox.mobile.recording.PhoneRecordingService
+import app.wristblackbox.mobile.recording.PhoneStartReason
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -158,41 +160,35 @@ class MainActivity : ComponentActivity() {
                 val phoneRecPrefs = remember { getSharedPreferences("wbb_phone_rec", Context.MODE_PRIVATE) }
                 var primaryDevice by remember { mutableStateOf(phoneRecPrefs.getString("primary_device", "WATCH") ?: "WATCH") }
                 var batteryHandoffEnabled by remember { mutableStateOf(phoneRecPrefs.getBoolean("battery_handoff_enabled", false)) }
-                var handoffTriggeredForLowEpisode by remember { mutableStateOf(false) }
-                val isPhoneRecording by PhoneRecordingService.isRecording.collectAsState()
+                val isPhoneActiveSession by PhoneRecordingService.isActiveSession.collectAsState()
+                val phoneRecState by PhoneRecordingService.recState.collectAsState()
+                val phoneStartReason by PhoneRecordingService.startReason.collectAsState()
                 val phoneAudioLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     if (granted) {
-                        PhoneRecordingService.start(this@MainActivity)
+                        val reason = if (primaryDevice == "DUAL") PhoneStartReason.DUAL_BACKUP else PhoneStartReason.MANUAL
+                        PhoneRecordingService.start(this@MainActivity, reason)
                         Toast.makeText(this@MainActivity, "폰 녹음을 시작합니다.", Toast.LENGTH_SHORT).show()
                     } else {
                         Toast.makeText(this@MainActivity, "폰 녹음을 사용하려면 마이크 권한이 필요합니다.", Toast.LENGTH_SHORT).show()
                     }
                 }
-                LaunchedEffect(snapshot?.isRecording, snapshot?.batteryPercent, snapshot?.batteryGuardPercent, batteryHandoffEnabled, isPhoneRecording) {
-                    val snap = snapshot ?: return@LaunchedEffect
-                    if (snap.batteryPercent > snap.batteryGuardPercent + 5) {
-                        handoffTriggeredForLowEpisode = false
-                    }
-                    val hasMic = ContextCompat.checkSelfPermission(
-                        this@MainActivity,
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (batteryHandoffEnabled &&
-                        hasMic &&
-                        snap.isRecording &&
-                        snap.batteryPercent <= snap.batteryGuardPercent &&
-                        !isPhoneRecording &&
-                        !handoffTriggeredForLowEpisode
-                    ) {
-                        handoffTriggeredForLowEpisode = true
-                        PhoneRecordingService.start(this@MainActivity)
-                        Toast.makeText(
+                // Handle one-tap fallback notification launch (Android 14+ foreground transition)
+                LaunchedEffect(Unit) {
+                    if (intent?.getBooleanExtra(PhoneRecordingService.EXTRA_START_PHONE_HANDOFF, false) == true) {
+                        intent.removeExtra(PhoneRecordingService.EXTRA_START_PHONE_HANDOFF)
+                        val hasMic = ContextCompat.checkSelfPermission(
                             this@MainActivity,
-                            "워치 배터리 부족(${snap.batteryPercent}%)으로 폰 자동 인계 녹음을 시작합니다.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasMic) {
+                            PhoneRecordingService.cancelHandoffFallbackNotification(this@MainActivity)
+                            PhoneRecordingService.start(this@MainActivity, PhoneStartReason.BATTERY_HANDOFF)
+                            Toast.makeText(this@MainActivity, "워치 배터리 인계로 폰 녹음을 시작합니다.", Toast.LENGTH_LONG).show()
+                        } else {
+                            phoneAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
                     }
                 }
                 val uiScope = rememberCoroutineScope()
@@ -419,9 +415,11 @@ class MainActivity : ComponentActivity() {
                                         batteryHandoffEnabled = enabled
                                         phoneRecPrefs.edit().putBoolean("battery_handoff_enabled", enabled).apply()
                                     },
-                                    isPhoneRecording = isPhoneRecording,
+                                    isPhoneRecording = isPhoneActiveSession,
+                                    phoneRecState = phoneRecState,
+                                    phoneStartReason = phoneStartReason,
                                     onTogglePhoneRecording = {
-                                        if (isPhoneRecording) {
+                                        if (isPhoneActiveSession) {
                                             PhoneRecordingService.stop(this@MainActivity)
                                             Toast.makeText(this@MainActivity, "폰 녹음을 저장했습니다.", Toast.LENGTH_SHORT).show()
                                         } else {
@@ -430,7 +428,15 @@ class MainActivity : ComponentActivity() {
                                                 Manifest.permission.RECORD_AUDIO
                                             ) == PackageManager.PERMISSION_GRANTED
                                             if (hasMic) {
-                                                PhoneRecordingService.start(this@MainActivity)
+                                                val reason = if (phoneRecState == PhoneRecState.BLOCKED_BG_MIC) {
+                                                    PhoneStartReason.BATTERY_HANDOFF
+                                                } else if (primaryDevice == "DUAL") {
+                                                    PhoneStartReason.DUAL_BACKUP
+                                                } else {
+                                                    PhoneStartReason.MANUAL
+                                                }
+                                                PhoneRecordingService.cancelHandoffFallbackNotification(this@MainActivity)
+                                                PhoneRecordingService.start(this@MainActivity, reason)
                                             } else {
                                                 Toast.makeText(this@MainActivity, "폰 단독/백업 녹음용 마이크 권한을 요청합니다.", Toast.LENGTH_SHORT).show()
                                                 phoneAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -1748,6 +1754,8 @@ private fun SettingsAndProTab(
     batteryHandoffEnabled: Boolean,
     onToggleBatteryHandoff: (Boolean) -> Unit,
     isPhoneRecording: Boolean,
+    phoneRecState: PhoneRecState,
+    phoneStartReason: PhoneStartReason,
     onTogglePhoneRecording: () -> Unit,
     debugProOverride: Boolean,
     onToggleDebugProOverride: (Boolean) -> Unit,
@@ -2004,14 +2012,36 @@ private fun SettingsAndProTab(
                     )
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "폰 녹음 / 이중 백업",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = AppColors.TextPrimary
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "폰 녹음 / 이중 백업",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = AppColors.TextPrimary
+                        )
+                        val statusColor = when (phoneRecState) {
+                            PhoneRecState.RECORDING -> AppColors.RecordRed
+                            PhoneRecState.PAUSED_CALL,
+                            PhoneRecState.PAUSED_OTHER_MIC,
+                            PhoneRecState.PAUSED_RESUME_FAILED,
+                            PhoneRecState.BLOCKED_BG_MIC -> AppColors.Amber
+                            PhoneRecState.IDLE -> AppColors.TextSecondary
+                        }
+                        Text(
+                            text = PhoneRecordingService.getPhoneCardStatusLabel(phoneRecState, phoneStartReason),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = statusColor,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "스마트폰 마이크 권한은 직접 시작하거나 자동 인계를 켰을 때에만 사용되며, 모든 파일은 기기 내에만 저장됩니다.",
+                        text = "스마트폰 마이크 권한은 직접 시작하거나 배터리 인계를 켰을 때에만 사용되며, 모든 파일은 기기 내에만 저장됩니다.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AppColors.TextSecondary
                     )

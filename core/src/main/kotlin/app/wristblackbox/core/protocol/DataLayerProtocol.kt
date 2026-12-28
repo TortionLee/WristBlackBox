@@ -17,6 +17,7 @@ object DataLayerProtocol {
     const val PATH_TOGGLE_PIN = "/wristblackbox/v1/toggle_pin"
     const val PATH_UPDATE_SETTINGS = "/wristblackbox/v1/update_settings"
     const val PATH_REMOTE_BOOKMARK = "/wristblackbox/v1/add_bookmark"
+    const val PATH_BATTERY_HANDOFF = "/wristblackbox/v1/battery_handoff"
 
     val json: Json = Json {
         ignoreUnknownKeys = true

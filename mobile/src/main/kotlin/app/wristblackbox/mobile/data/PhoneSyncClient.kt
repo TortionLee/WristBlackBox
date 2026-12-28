@@ -12,6 +12,8 @@ import app.wristblackbox.core.model.TransferManifest
 import app.wristblackbox.core.model.WatchIndexSnapshot
 import app.wristblackbox.core.protocol.DataLayerProtocol
 import app.wristblackbox.core.util.Sha256
+import app.wristblackbox.mobile.recording.PhoneRecordingService
+import app.wristblackbox.mobile.recording.PhoneStartReason
 import com.google.android.gms.wearable.ChannelClient
 import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.MessageEvent
@@ -385,6 +387,15 @@ class PhoneSyncClient(
                         lastSnapshotUpdatedAtMs = decoded.updatedAtEpochMs
                     }
                     _snapshot.value = decoded
+                    // Watch-Master auto-stop rule: only stop BATTERY_HANDOFF sessions when Watch recovers on-wrist & active.
+                    if (PhoneRecordingService.startReason.value == PhoneStartReason.BATTERY_HANDOFF &&
+                        PhoneRecordingService.isActiveSession.value &&
+                        decoded.isRecording &&
+                        !decoded.isOffWristWaiting
+                    ) {
+                        Log.d(TAG, "Watch recovered on-wrist & active; auto-stopping BATTERY_HANDOFF phone session")
+                        PhoneRecordingService.stop(context)
+                    }
                     _syncStatus.value = if (decoded.segments.isEmpty()) {
                         "연결 완료 · 저장된 녹음 없음"
                     } else {
@@ -395,6 +406,21 @@ class PhoneSyncClient(
                     _syncStatus.value = "타임라인 데이터 해석 실패 — 앱 버전을 확인해 주세요"
                     Log.e(TAG, "Failed to decode WatchIndexSnapshot", it)
                 }
+            }
+
+            DataLayerProtocol.PATH_BATTERY_HANDOFF -> {
+                val prefs = context.getSharedPreferences("wbb_phone_rec", Context.MODE_PRIVATE)
+                val handoffEnabled = prefs.getBoolean("battery_handoff_enabled", false)
+                if (!handoffEnabled) {
+                    Log.d(TAG, "PATH_BATTERY_HANDOFF ignored (battery_handoff_enabled=false)")
+                    return
+                }
+                if (PhoneRecordingService.isActiveSession.value) {
+                    Log.d(TAG, "PATH_BATTERY_HANDOFF ignored (phone session already active)")
+                    return
+                }
+                Log.d(TAG, "PATH_BATTERY_HANDOFF received; starting BATTERY_HANDOFF phone session")
+                PhoneRecordingService.start(context, PhoneStartReason.BATTERY_HANDOFF)
             }
 
             DataLayerProtocol.PATH_EXPORT_MANIFEST -> {

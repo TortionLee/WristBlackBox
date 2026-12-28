@@ -338,5 +338,22 @@ class WearDataLayerService : WearableListenerService() {
                 Log.w(TAG, "pushSnapshotToConnectedPhones failed", it)
             }
         }
+
+        suspend fun sendBatteryHandoffToConnectedPhones(context: Context, batteryPercent: Int): Boolean {
+            return runCatching {
+                val nodes = Wearable.getNodeClient(context).connectedNodes.await()
+                if (nodes.isEmpty()) return@runCatching false
+                val msgClient = Wearable.getMessageClient(context)
+                val payload = batteryPercent.toString().toByteArray()
+                var sentAny = false
+                nodes.forEach { node ->
+                    runCatching {
+                        msgClient.sendMessage(node.id, DataLayerProtocol.PATH_BATTERY_HANDOFF, payload).await()
+                        sentAny = true
+                    }
+                }
+                sentAny
+            }.getOrDefault(false)
+        }
     }
 }

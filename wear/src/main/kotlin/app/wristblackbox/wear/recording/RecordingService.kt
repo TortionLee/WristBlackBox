@@ -264,8 +264,7 @@ class RecordingService : Service() {
                 val battery = repository.getCurrentBatteryPercent()
                 if (battery <= repository.batteryGuardPercent) {
                     val now = System.currentTimeMillis()
-                    repository.recordGap(now, now, GapReason.BATTERY_GUARD_STOPPED, "Battery $battery%")
-                    stopRecordingAndSelf()
+                    handleBatteryGuardStop(now, battery)
                     break
                 }
                 val freeBytes = repository.getFreeStorageBytes()
@@ -354,7 +353,7 @@ class RecordingService : Service() {
                         }
                         val battery = repository.getCurrentBatteryPercent()
                         if (battery <= repository.batteryGuardPercent) {
-                            repository.recordGap(now, now, GapReason.BATTERY_GUARD_STOPPED, "Battery $battery%")
+                            handleBatteryGuardStop(now, battery)
                             break
                         }
                         if (repository.getFreeStorageBytes() < MIN_CRITICAL_FREE_BYTES) {
@@ -792,6 +791,34 @@ class RecordingService : Service() {
         }
     }
 
+    private fun handleBatteryGuardStop(nowMs: Long, batteryPercent: Int) {
+        repository.recordGap(nowMs, nowMs, GapReason.BATTERY_GUARD_STOPPED, "Battery $batteryPercent%")
+        val appCtx = applicationContext
+        serviceScope.launch {
+            val handoffSent = runCatching {
+                WearDataLayerService.sendBatteryHandoffToConnectedPhones(appCtx, batteryPercent)
+            }.getOrDefault(false)
+            val notice = if (handoffSent) {
+                "워치 배터리 부족 · 폰 인계 요청됨"
+            } else {
+                "폰 미연결 · 워치 자체 저장 후 종료"
+            }
+            Log.d("WBB_WRIST", "Battery guard stop ($batteryPercent%): handoffSent=$handoffSent")
+            runCatching {
+                val manager = appCtx.getSystemService(NotificationManager::class.java)
+                val notif = NotificationCompat.Builder(appCtx, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_stat_recording_dot)
+                    .setContentTitle("리스트 블랙박스")
+                    .setContentText(notice)
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .build()
+                manager.notify(NOTIF_ID_BATTERY_STOP, notif)
+            }
+            stopRecordingAndSelf()
+        }
+    }
+
     private fun updateNotificationText(contentText: String) {
         runCatching {
             val manager = getSystemService(NotificationManager::class.java)
@@ -924,6 +951,7 @@ class RecordingService : Service() {
     companion object {
         const val CHANNEL_ID = "wbb_recording_channel"
         const val NOTIFICATION_ID = 1001
+        private const val NOTIF_ID_BATTERY_STOP = 1009
         const val ACTION_START = "app.wristblackbox.wear.ACTION_START"
         const val ACTION_STOP = "app.wristblackbox.wear.ACTION_STOP"
         const val ACTION_BOOKMARK = "app.wristblackbox.wear.ACTION_BOOKMARK"

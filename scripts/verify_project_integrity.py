@@ -216,7 +216,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.7.2 (code 172)", 'versionName = "1.7.2"' in wear_gradle and 'versionName = "1.7.2"' in mobile_gradle and "versionCode = 172" in wear_gradle and "versionCode = 172" in mobile_gradle)
+check("Version bumped to 1.7.3 (code 173)", 'versionName = "1.7.3"' in wear_gradle and 'versionName = "1.7.3"' in mobile_gradle and "versionCode = 173" in wear_gradle and "versionCode = 173" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -319,6 +319,17 @@ check("v1.7.2: MainActivity has 30분 copy & FreeSlicePickerDialog", "30분 초�
 check("v1.7.2: Debug-only Pro override gated with BuildConfig.DEBUG", "BuildConfig.DEBUG" in billing_kt and "setDebugProOverride(" in billing_kt and "if (BuildConfig.DEBUG)" in main_act and "개발자 테스트: Pro 모드" in main_act)
 check("v1.7.2: Silence gap dedupe & 2-row filter/sort", "mergeSilenceGaps(" in main_act and "정렬: 최신순" in main_act and "정렬: 오래된순" in main_act)
 check("v1.7.2: Wear bottom action row has bezel padding", "padding(horizontal = if (isCompactWatch) 6.dp else 10.dp)" in wear_ui)
+
+# 25. v1.7.3 Watch-Master Dual-Device Handoff & Mic Arbitration guards
+phone_rec_kt = phone_rec_path.read_text(encoding="utf-8")
+proto_kt = (ROOT / "core/src/main/kotlin/app/wristblackbox/core/protocol/DataLayerProtocol.kt").read_text(encoding="utf-8")
+wear_manifest = (ROOT / "wear/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+mobile_manifest = (ROOT / "mobile/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+check("v1.7.3: No READ_PHONE_STATE in either manifest", "READ_PHONE_STATE" not in wear_manifest and "READ_PHONE_STATE" not in mobile_manifest)
+check("v1.7.3: PATH_BATTERY_HANDOFF declared", "PATH_BATTERY_HANDOFF" in proto_kt and "PATH_BATTERY_HANDOFF" in phone_sync and "PATH_BATTERY_HANDOFF" in wear_sync)
+check("v1.7.3: PhoneStartReason & PhoneRecState enums present", "enum class PhoneStartReason" in phone_rec_kt and "enum class PhoneRecState" in phone_rec_kt)
+check("v1.7.3: Staged resume backoff 2s/5s/10s present", "listOf(2_000L, 5_000L, 10_000L)" in phone_rec_kt)
+check("v1.7.3: MainActivity displays getPhoneCardStatusLabel", "getPhoneCardStatusLabel(" in main_act)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:
