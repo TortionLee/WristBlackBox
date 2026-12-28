@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -90,6 +91,7 @@ import app.wristblackbox.core.model.RecordingMode
 import app.wristblackbox.core.model.RetentionDays
 import app.wristblackbox.core.model.SettingsUpdatePayload
 import app.wristblackbox.core.model.WatchIndexSnapshot
+import app.wristblackbox.mobile.BuildConfig
 import app.wristblackbox.mobile.R
 import app.wristblackbox.mobile.WristBlackBoxMobileApp
 import app.wristblackbox.mobile.data.ImportedClip
@@ -150,6 +152,7 @@ class MainActivity : ComponentActivity() {
                 val entitlement by app.billingRepository.entitlement.collectAsState()
                 val price by app.billingRepository.formattedPrice.collectAsState()
                 val billingStatus by app.billingRepository.billingStatus.collectAsState()
+                val debugProOverride by app.billingRepository.debugProOverride.collectAsState()
                 val safFolderName by app.safBackupStore.folderDisplayName.collectAsState()
                 val safAutoSave by app.safBackupStore.autoSaveEnabled.collectAsState()
                 val phoneRecPrefs = remember { getSharedPreferences("wbb_phone_rec", Context.MODE_PRIVATE) }
@@ -206,6 +209,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 var selectedTab by remember { mutableIntStateOf(0) }
+                var sliceTargetPart by remember { mutableStateOf<AudioSegment?>(null) }
 
                 DisposableEffect(Unit) {
                     app.syncClient.startListening()
@@ -289,8 +293,16 @@ class MainActivity : ComponentActivity() {
                                         if (EntitlementManager.canExportDuration(durationMs, entitlement)) {
                                             app.syncClient.requestSelectiveExport(startMs, endMs)
                                         } else {
-                                            Toast.makeText(this@MainActivity, "15분 초과 구간 추출은 Pro 전용입니다.", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(this@MainActivity, "30분 초과 구간 추출은 Pro 전용입니다.", Toast.LENGTH_SHORT).show()
                                             selectedTab = 2
+                                        }
+                                    },
+                                    onExportPartSlice = { part ->
+                                        val durationMs = (part.endEpochMs - part.startEpochMs).coerceAtLeast(0L)
+                                        if (EntitlementManager.canExportDuration(durationMs, entitlement)) {
+                                            app.syncClient.requestSelectiveExport(part.startEpochMs, part.endEpochMs)
+                                        } else {
+                                            sliceTargetPart = part
                                         }
                                     },
                                     onExportEvent = { eventId, label, parts ->
@@ -298,7 +310,7 @@ class MainActivity : ComponentActivity() {
                                         if (EntitlementManager.canExportDuration(totalDurationMs, entitlement)) {
                                             app.syncClient.requestEventExport(eventId, label, parts)
                                         } else {
-                                            Toast.makeText(this@MainActivity, "15분 초과 이벤트 일괄 추출은 Pro 전용입니다.", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(this@MainActivity, "30분 초과 이벤트 일괄 추출은 Pro 전용입니다.", Toast.LENGTH_SHORT).show()
                                             selectedTab = 2
                                         }
                                     },
@@ -425,6 +437,10 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     },
+                                    debugProOverride = debugProOverride,
+                                    onToggleDebugProOverride = { enabled ->
+                                        app.billingRepository.setDebugProOverride(enabled)
+                                    },
                                     onPurchasePro = { app.billingRepository.launchProPurchase(this@MainActivity) },
                                     onRestore = { app.billingRepository.restorePurchases() }
                                 )
@@ -432,6 +448,20 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    }
+                    sliceTargetPart?.let { target ->
+                        FreeSlicePickerDialog(
+                            part = target,
+                            onSelectWindow = { startMs, endMs ->
+                                sliceTargetPart = null
+                                app.syncClient.requestSelectiveExport(startMs, endMs)
+                            },
+                            onUpgradeToPro = {
+                                sliceTargetPart = null
+                                selectedTab = 2
+                            },
+                            onDismiss = { sliceTargetPart = null }
+                        )
                     }
                 }
             }
@@ -556,6 +586,7 @@ private fun TimelineTab(
     onRetryExport: () -> Unit,
     onAddBookmark: () -> Unit,
     onExportRange: (Long, Long) -> Unit,
+    onExportPartSlice: (AudioSegment) -> Unit,
     onExportEvent: (String, String, List<AudioSegment>) -> Unit,
     onTogglePin: (AudioSegment) -> Unit
 ) {
@@ -580,7 +611,7 @@ private fun TimelineTab(
                     add(TimelineEntry.EventGroupEntry(eventId, eventNum, sortedParts))
                 }
                 continuousSegments.forEach { add(TimelineEntry.SegmentEntry(it)) }
-                snapshot.gaps.forEach { add(TimelineEntry.GapEntry(it)) }
+                mergeSilenceGaps(snapshot.gaps).forEach { add(TimelineEntry.GapEntry(it)) }
                 snapshot.bookmarks.forEach { add(TimelineEntry.BookmarkEntry(it)) }
             }.sortedByDescending { it.sortTimeMs }
         }
@@ -1068,7 +1099,7 @@ private fun TimelineTab(
                                                 color = AppColors.TextPrimary
                                             )
                                             TextButton(
-                                                onClick = { onExportRange(part.startEpochMs, part.endEpochMs) },
+                                                onClick = { onExportPartSlice(part) },
                                                 enabled = !isTransferring
                                             ) {
                                                 Text("개별 가져오기", fontSize = 12.sp)
@@ -1243,6 +1274,8 @@ private fun InfoChip(iconRes: Int, text: String, tint: Color) {
         Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = text,
+            maxLines = 1,
+            softWrap = false,
             style = TextStyle(
                 fontSize = 12.sp,
                 color = tint,
@@ -1716,6 +1749,8 @@ private fun SettingsAndProTab(
     onToggleBatteryHandoff: (Boolean) -> Unit,
     isPhoneRecording: Boolean,
     onTogglePhoneRecording: () -> Unit,
+    debugProOverride: Boolean,
+    onToggleDebugProOverride: (Boolean) -> Unit,
     onPurchasePro: () -> Unit,
     onRestore: () -> Unit
 ) {
@@ -1730,6 +1765,42 @@ private fun SettingsAndProTab(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (BuildConfig.DEBUG) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, AppColors.Amber.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "개발자 테스트: Pro 모드",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = AppColors.Amber
+                            )
+                            Text(
+                                text = "디버그 빌드 전용 · 배포 버전에는 표시되지 않습니다",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppColors.TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = debugProOverride,
+                            onCheckedChange = onToggleDebugProOverride
+                        )
+                    }
+                }
+            }
+        }
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
@@ -1743,29 +1814,38 @@ private fun SettingsAndProTab(
                     )
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
+                    val proBadgeText = when {
+                        entitlement.isProUnlocked -> "사용 중"
+                        formattedPrice.contains("확인 중") -> "1회 결제"
+                        else -> "$formattedPrice · 1회"
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Image(
                                 painter = painterResource(R.drawable.ic_brand_shield),
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(32.dp)
+                                modifier = Modifier.size(32.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = stringResource(R.string.pro_title),
                                 style = MaterialTheme.typography.titleLarge,
-                                color = AppColors.TextPrimary
+                                color = AppColors.TextPrimary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         InfoChip(
                             iconRes = if (entitlement.isProUnlocked) R.drawable.ic_verified else R.drawable.ic_shield,
-                            text = if (entitlement.isProUnlocked) "사용 중" else "$formattedPrice · 1회",
+                            text = proBadgeText,
                             tint = if (entitlement.isProUnlocked) AppColors.Emerald else AppColors.Primary
                         )
                     }
@@ -1778,7 +1858,7 @@ private fun SettingsAndProTab(
                     Spacer(modifier = Modifier.height(14.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ProFeatureRow("워치 순환 보관 기간 3일·7일로 확장")
-                        ProFeatureRow("15분 초과 연속 구간 제한 없이 병합 추출")
+                        ProFeatureRow("30분 초과 연속 구간 제한 없이 병합 추출")
                         ProFeatureRow("중요 구간 고정으로 자동 삭제 완벽 보호")
                         ProFeatureRow("워치 배터리 보호 자동 중지 기준 직접 설정")
                     }
@@ -2423,32 +2503,131 @@ private fun TimeAndSortFilterRow(
     newestFirst: Boolean,
     onToggleSort: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        TimeOfDayFilter.entries.forEach { tf ->
-            FilterChip(
-                selected = selectedTime == tf,
-                onClick = { onSelectTime(tf) },
-                label = { Text(tf.labelKo, maxLines = 1, softWrap = false, fontSize = 11.sp) }
-            )
-        }
-        Spacer(modifier = Modifier.width(4.dp))
-        OutlinedButton(
-            onClick = onToggleSort,
-            shape = RoundedCornerShape(10.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = if (newestFirst) "최신순" else "오래된순",
-                fontSize = 11.sp,
-                maxLines = 1,
-                softWrap = false
-            )
+            TimeOfDayFilter.entries.forEach { tf ->
+                FilterChip(
+                    selected = selectedTime == tf,
+                    onClick = { onSelectTime(tf) },
+                    label = { Text(tf.labelKo, maxLines = 1, softWrap = false, fontSize = 11.sp) }
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onToggleSort,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (newestFirst) "정렬: 최신순" else "정렬: 오래된순",
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
+}
+
+private fun mergeSilenceGaps(gaps: List<RecordingGap>): List<RecordingGap> {
+    if (gaps.size <= 1) return gaps
+    val sorted = gaps.sortedBy { it.startEpochMs }
+    val merged = mutableListOf<RecordingGap>()
+    val mergeThresholdMs = 90_000L
+    for (gap in sorted) {
+        val prev = merged.lastOrNull()
+        if (prev != null &&
+            prev.reason == GapReason.SILENCE_SKIPPED &&
+            gap.reason == GapReason.SILENCE_SKIPPED &&
+            gap.startEpochMs <= prev.endEpochMs + mergeThresholdMs
+        ) {
+            merged[merged.lastIndex] = prev.copy(
+                endEpochMs = maxOf(prev.endEpochMs, gap.endEpochMs)
+            )
+        } else {
+            merged.add(gap)
+        }
+    }
+    return merged
+}
+
+@Composable
+private fun FreeSlicePickerDialog(
+    part: AudioSegment,
+    onSelectWindow: (Long, Long) -> Unit,
+    onUpgradeToPro: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val maxWindowMs = EntitlementManager.FREE_MAX_EXPORT_DURATION_MS
+    val startMs = part.startEpochMs
+    val endMs = part.endEpochMs
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.KOREA) }
+    val windows = remember(startMs, endMs) {
+        buildList {
+            var cursor = startMs
+            var offsetMin = 0L
+            while (cursor < endMs) {
+                val winEnd = minOf(cursor + maxWindowMs, endMs)
+                val endOffsetMin = offsetMin + ((winEnd - cursor) / 60_000L).coerceAtLeast(1L)
+                add(Triple(cursor, winEnd, "${offsetMin}~${endOffsetMin}분"))
+                cursor = winEnd
+                offsetMin = endOffsetMin
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface,
+        titleContentColor = AppColors.TextPrimary,
+        textContentColor = AppColors.TextSecondary,
+        title = { Text("무료 30분 구간 선택", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "무료 버전은 한 번에 최대 30분까지 추출할 수 있습니다. 가져올 구간을 선택하세요.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppColors.TextSecondary
+                )
+                windows.forEach { (winStart, winEnd, offsetLabel) ->
+                    val rangeLabel = "${timeFmt.format(Date(winStart))} ~ ${timeFmt.format(Date(winEnd))}"
+                    OutlinedButton(
+                        onClick = { onSelectWindow(winStart, winEnd) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "$offsetLabel ($rangeLabel)",
+                            color = AppColors.TextPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onUpgradeToPro) {
+                Text("Pro로 전체 추출", color = AppColors.Primary)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("취소", color = AppColors.TextSecondary)
+            }
+        }
+    )
 }

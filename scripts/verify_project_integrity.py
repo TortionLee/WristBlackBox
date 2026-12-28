@@ -216,7 +216,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.7.1 (code 171)", 'versionName = "1.7.1"' in wear_gradle and 'versionName = "1.7.1"' in mobile_gradle and "versionCode = 171" in wear_gradle and "versionCode = 171" in mobile_gradle)
+check("Version bumped to 1.7.2 (code 172)", 'versionName = "1.7.2"' in wear_gradle and 'versionName = "1.7.2"' in mobile_gradle and "versionCode = 172" in wear_gradle and "versionCode = 172" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -310,6 +310,15 @@ check("v1.7.0: MainActivity has scenario presets, time filters & integrity share
 # 23. v1.7.1 Watch Design & Settings guards
 check("v1.7.1: Wear ic_settings.xml exists", (ROOT / "wear/src/main/res/drawable/ic_settings.xml").is_file())
 check("v1.7.1: WearMainActivity has radial ambient glow & WatchSettingsScreen", "Brush.radialGradient" in wear_ui and "WatchSettingsScreen(" in wear_ui and "상황별 프리셋" in wear_ui and "배터리 보호" in wear_ui)
+
+# 24. v1.7.2 Export Limit (30 min), Debug Pro Override & Real-Device Layout Fixes
+entitlement_kt = (ROOT / "core/src/main/kotlin/app/wristblackbox/core/billing/EntitlementManager.kt").read_text(encoding="utf-8")
+billing_kt = (ROOT / "mobile/src/main/kotlin/app/wristblackbox/mobile/data/BillingRepository.kt").read_text(encoding="utf-8")
+check("v1.7.2: Free export limit raised to 30 minutes", "30L * 60L * 1000L" in entitlement_kt)
+check("v1.7.2: MainActivity has 30분 copy & FreeSlicePickerDialog", "30분 초과 구간 추출은 Pro 전용입니다." in main_act and "FreeSlicePickerDialog(" in main_act)
+check("v1.7.2: Debug-only Pro override gated with BuildConfig.DEBUG", "BuildConfig.DEBUG" in billing_kt and "setDebugProOverride(" in billing_kt and "if (BuildConfig.DEBUG)" in main_act and "개발자 테스트: Pro 모드" in main_act)
+check("v1.7.2: Silence gap dedupe & 2-row filter/sort", "mergeSilenceGaps(" in main_act and "정렬: 최신순" in main_act and "정렬: 오래된순" in main_act)
+check("v1.7.2: Wear bottom action row has bezel padding", "padding(horizontal = if (isCompactWatch) 6.dp else 10.dp)" in wear_ui)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

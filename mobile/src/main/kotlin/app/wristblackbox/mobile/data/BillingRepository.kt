@@ -3,6 +3,7 @@ package app.wristblackbox.mobile.data
 import android.app.Activity
 import android.content.Context
 import app.wristblackbox.core.model.EntitlementState
+import app.wristblackbox.mobile.BuildConfig
 import com.android.billingclient.api.AcknowledgePurchaseParams
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
@@ -33,14 +34,37 @@ class BillingRepository(context: Context) : PurchasesUpdatedListener {
 
     private val prefs = context.getSharedPreferences("wbb_billing", Context.MODE_PRIVATE)
 
-    private val _entitlement = MutableStateFlow(
-        EntitlementState(
-            isProUnlocked = prefs.getBoolean("pro_unlocked", false),
-            purchaseToken = prefs.getString("purchase_token", null),
-            lastVerifiedEpochMs = prefs.getLong("last_verified_ms", 0L)
-        )
+    private var billingIsProUnlocked: Boolean = prefs.getBoolean("pro_unlocked", false)
+    private var cachedPurchaseToken: String? = prefs.getString("purchase_token", null)
+    private var cachedLastVerifiedMs: Long = prefs.getLong("last_verified_ms", 0L)
+
+    private val _debugProOverride = MutableStateFlow(
+        BuildConfig.DEBUG && prefs.getBoolean("debug_pro_override", false)
     )
+    val debugProOverride: StateFlow<Boolean> = _debugProOverride.asStateFlow()
+
+    private val _entitlement = MutableStateFlow(buildEffectiveEntitlement())
     val entitlement: StateFlow<EntitlementState> = _entitlement.asStateFlow()
+
+    private fun buildEffectiveEntitlement(): EntitlementState {
+        val effectiveIsPro = billingIsProUnlocked || (BuildConfig.DEBUG && _debugProOverride.value)
+        return EntitlementState(
+            isProUnlocked = effectiveIsPro,
+            purchaseToken = cachedPurchaseToken,
+            lastVerifiedEpochMs = cachedLastVerifiedMs
+        )
+    }
+
+    private fun emitEffectiveEntitlement() {
+        _entitlement.value = buildEffectiveEntitlement()
+    }
+
+    fun setDebugProOverride(enabled: Boolean) {
+        if (!BuildConfig.DEBUG) return
+        prefs.edit().putBoolean("debug_pro_override", enabled).apply()
+        _debugProOverride.value = enabled
+        emitEffectiveEntitlement()
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _formattedPrice = MutableStateFlow("가격 확인 중")
@@ -202,9 +226,11 @@ class BillingRepository(context: Context) : PurchasesUpdatedListener {
                 _billingStatus.value = "결제 승인 대기 중 — 완료되면 자동으로 Pro가 열립니다."
             }
             fromRestore -> {
-                if (_entitlement.value.isProUnlocked) {
+                if (billingIsProUnlocked) {
                     revokeLocalEntitlement()
                     _billingStatus.value = "활성 Pro 구매 내역이 확인되지 않아 무료 모드로 전환되었습니다."
+                } else if (BuildConfig.DEBUG && _debugProOverride.value) {
+                    _billingStatus.value = "개발자 테스트 Pro 모드가 활성화되어 있습니다."
                 } else {
                     _billingStatus.value = "복원할 Pro 구매 내역이 없습니다."
                 }
@@ -239,7 +265,10 @@ class BillingRepository(context: Context) : PurchasesUpdatedListener {
             .remove("purchase_token")
             .putLong("last_verified_ms", System.currentTimeMillis())
             .apply()
-        _entitlement.value = EntitlementState(isProUnlocked = false)
+        billingIsProUnlocked = false
+        cachedPurchaseToken = null
+        cachedLastVerifiedMs = System.currentTimeMillis()
+        emitEffectiveEntitlement()
     }
 
     fun close() {
@@ -264,11 +293,10 @@ class BillingRepository(context: Context) : PurchasesUpdatedListener {
             .putString("purchase_token", token)
             .putLong("last_verified_ms", now)
             .apply()
-        _entitlement.value = EntitlementState(
-            isProUnlocked = true,
-            purchaseToken = token,
-            lastVerifiedEpochMs = now
-        )
+        billingIsProUnlocked = true
+        cachedPurchaseToken = token
+        cachedLastVerifiedMs = now
+        emitEffectiveEntitlement()
     }
 
     companion object {

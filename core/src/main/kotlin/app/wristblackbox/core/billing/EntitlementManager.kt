@@ -9,7 +9,7 @@ import app.wristblackbox.core.model.RetentionDays
  * and power-user selective range export.
  */
 object EntitlementManager {
-    const val FREE_MAX_EXPORT_DURATION_MS = 15L * 60L * 1000L // 15 minutes per export on Free
+    const val FREE_MAX_EXPORT_DURATION_MS = 30L * 60L * 1000L // 30 minutes per export on Free
     const val FREE_MAX_BOOKMARKS_PER_DAY = 5
 
     fun canUseRetention(retention: RetentionDays, entitlement: EntitlementState): Boolean {
