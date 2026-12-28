@@ -60,9 +60,10 @@ required_files = [
     "docs/play_store_icon_512.svg",
     "docs/play_store_icon_512.png",
     "docs/privacy-policy.html",
-    "docs/05_Cloud_First_GitHub_Guide_KO.md",
-    "docs/06_v1.2_Commercial_Audit_Report_KO.md",
-    "docs/08_v1.4_SmartEvents_Summary_KO.md",
+    "README.md",
+    "CHANGELOG.md",
+    "docs/MASTER_PLAN.md",
+    "docs/PROJECT_STATE.md",
     "core/src/main/kotlin/app/wristblackbox/core/event/EventDetector.kt",
     "wear/src/main/kotlin/app/wristblackbox/wear/recording/AacPcmEncoder.kt",
 ]
@@ -344,6 +345,19 @@ check("v1.7.4: Mobile UI uses 체크핀 & 지금 체크핀", 'addRemoteBookmark(
 check("v1.7.4: Watch hero button scaled to 50/56.dp", "50.dp else 56.dp" in wear_ui and "54.dp else 61.dp" in wear_ui and "58.dp else 66.dp" in wear_ui)
 check("v1.7.4: Watch header fixed 2-line height", "Modifier.height(if (isCompactWatch) 36.dp else 40.dp)" in wear_ui)
 check("v1.7.4: WatchSettingsScreen top gradient scrim under TimeText", "WatchOledBlack.copy(alpha = 0.72f)" in wear_ui and "Alignment.TopCenter" in wear_ui)
+
+# 27. Repository Governance & 4 Canonical Docs guards
+readme_txt = (ROOT / "README.md").read_text(encoding="utf-8")
+master_txt = (ROOT / "docs/MASTER_PLAN.md").read_text(encoding="utf-8")
+state_txt = (ROOT / "docs/PROJECT_STATE.md").read_text(encoding="utf-8")
+changelog_txt = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+gitignore_txt = (ROOT / ".gitignore").read_text(encoding="utf-8")
+check("Governance: 4 canonical docs non-empty", all(len(t) > 200 for t in [readme_txt, master_txt, state_txt, changelog_txt]))
+check("Governance: README links to all 3 other canonical docs", "docs/MASTER_PLAN.md" in readme_txt and "docs/PROJECT_STATE.md" in readme_txt and "CHANGELOG.md" in readme_txt)
+check("Governance: MASTER_PLAN contains 8 Korean phone status labels", all(lbl in master_txt for lbl in ["폰 대기 중", "인계 대기 · 탭해서 폰 녹음 시작", "일시 정지됨 · 통화 중", "일시 정지됨 · 다른 앱 마이크 사용 중", "일시 정지됨 · 탭해서 재개", "폰 녹음 중 (이중 백업)", "폰 녹음 중 (배터리 인계)", "폰 녹음 중 (수동)"]))
+check("Governance: .gitignore blocks *.zip & Thumbs.db", "*.zip" in gitignore_txt and "Thumbs.db" in gitignore_txt)
+check("Governance: no stale docs/05_..08_ root files outside archive", not any((ROOT / f"docs/{n}").exists() for n in ["05_Cloud_First_GitHub_Guide_KO.md", "06_v1.2_Commercial_Audit_Report_KO.md", "08_v1.4_SmartEvents_Summary_KO.md"]))
+check("Governance: GitHub Pages files remain in docs/", (ROOT / "docs/privacy-policy.html").is_file() and (ROOT / "docs/play_store_icon_512.png").is_file())
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

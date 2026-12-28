@@ -14,7 +14,11 @@ output/
 *.iml
 .vscode/
 local.properties
+
+# OS junk
 .DS_Store
+Thumbs.db
+Desktop.ini
 
 # Signing keys & secrets (NEVER commit!)
 *.jks
@@ -27,8 +31,13 @@ secrets.properties
 .env
 .env.*
 
+# Local patch drops & archives
+*.zip
+
 # Logs & temp
 *.log
 *.tmp
+*.bak
+*.swp
 __pycache__/
 *.pyc
