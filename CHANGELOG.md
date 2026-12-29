@@ -3,7 +3,8 @@
 모든 버전 이력은 실제 Git 커밋과 GitHub Actions `Android Cloud CI` 실행 결과를 기준으로 기록한다.  
 실기기 검증 여부는 별도 표기한다.
 
-## [v1.8.1] — 2026-12-29 *(패키징 완료 · CI #35 및 실기기 검증 대기)*
+## [v1.8.1] — 2026-12-29 *(CI #35 실패 핫픽스 포함 · CI #36 및 실기기 검증 대기)*
+- **핫픽스:** `ImportedClipsTab`에 `LocalContext` import 및 `val context = LocalContext.current` 추가 (`1dffaa8` CI #35 Issue #7 컴파일 에러 수정).
 - **변경:**
   - **API 26–29 `BiometricManager` 안전 분기:** `SDK_INT >= Build.VERSION_CODES.R` 분기 및 구버전 폴백(`"이 기기에서는 앱 잠금을 지원하지 않아요"`) 추가.
   - **워치 Tile & 컴플리케이션 즉시 갱신:** `WearSurfaceUpdater.requestWearSurfaceUpdates(context)`를 `RecordingService` 녹음 시작/중지/착용 대기 전환 시 호출.

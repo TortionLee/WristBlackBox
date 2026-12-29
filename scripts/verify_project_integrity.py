@@ -374,6 +374,7 @@ upd_kt = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/tile/WearSurfaceUp
 check("v1.8.1: AppLockManager guards API 26-29 with SDK_INT >= Build.VERSION_CODES.R", "SDK_INT >= Build.VERSION_CODES.R" in app_lock_kt)
 check("v1.8.1: WearSurfaceUpdater calls TileService.getUpdater requestUpdate", "requestUpdate(" in upd_kt and "requestUpdateAll()" in upd_kt and "requestWearSurfaceUpdates(" in rec_svc)
 check("v1.8.1: WaveformExtractor uses 96 buckets & MainActivity uses SEEK_CLOSEST_SYNC", "BUCKET_COUNT = 96" in wf_kt and "SEEK_CLOSEST_SYNC" in main_act and "lastSkippedRangeEndMs" in main_act)
+check("v1.8.1: MainActivity defines LocalContext.current for WaveformExtractor", "import androidx.compose.ui.platform.LocalContext" in main_act and "val context = LocalContext.current" in main_act)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:
