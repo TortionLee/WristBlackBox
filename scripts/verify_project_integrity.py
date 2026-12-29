@@ -217,7 +217,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.7.4 (code 174)", 'versionName = "1.7.4"' in wear_gradle and 'versionName = "1.7.4"' in mobile_gradle and "versionCode = 174" in wear_gradle and "versionCode = 174" in mobile_gradle)
+check("Version bumped to 1.8.0 (code 180)", 'versionName = "1.8.0"' in wear_gradle and 'versionName = "1.8.0"' in mobile_gradle and "versionCode = 180" in wear_gradle and "versionCode = 180" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -358,6 +358,15 @@ check("Governance: MASTER_PLAN contains 8 Korean phone status labels", all(lbl i
 check("Governance: .gitignore blocks *.zip & Thumbs.db", "*.zip" in gitignore_txt and "Thumbs.db" in gitignore_txt)
 check("Governance: no stale docs/05_..08_ root files outside archive", not any((ROOT / f"docs/{n}").exists() for n in ["05_Cloud_First_GitHub_Guide_KO.md", "06_v1.2_Commercial_Audit_Report_KO.md", "08_v1.4_SmartEvents_Summary_KO.md"]))
 check("Governance: GitHub Pages files remain in docs/", (ROOT / "docs/privacy-policy.html").is_file() and (ROOT / "docs/play_store_icon_512.png").is_file())
+
+# 28. v1.8.0-a Playback, App Lock & Wear Tile/Complication guards
+app_lock_kt = (ROOT / "mobile/src/main/kotlin/app/wristblackbox/mobile/security/AppLockManager.kt").read_text(encoding="utf-8")
+tile_kt = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/tile/WbbTileService.kt").read_text(encoding="utf-8")
+comp_kt = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/complication/WbbComplicationService.kt").read_text(encoding="utf-8")
+check("v1.8.0-a: MainActivity extends FragmentActivity", "class MainActivity : FragmentActivity()" in main_act)
+check("v1.8.0-a: AppLockManager uses BiometricPrompt & BIOMETRIC_STRONG", "BiometricPrompt" in app_lock_kt and "BIOMETRIC_STRONG" in app_lock_kt)
+check("v1.8.0-a: LibraryTab uses LoudnessEnhancer with release before player", "LoudnessEnhancer" in main_act and "enhancer?.release()" in main_act)
+check("v1.8.0-a: Wear Tile & Complication services declared with bind permissions", "BIND_TILE_PROVIDER" in wear_manifest and "BIND_COMPLICATION_PROVIDER" in wear_manifest and "WbbTileService" in tile_kt and "WbbComplicationService" in comp_kt)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

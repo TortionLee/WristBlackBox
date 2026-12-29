@@ -321,3 +321,16 @@ val promptInfo = BiometricPrompt.PromptInfo.Builder()
 
 - **대상 파일:** `mobile/src/main/kotlin/app/wristblackbox/mobile/security/AppLockManager.kt` (신규), `mobile/src/main/kotlin/app/wristblackbox/mobile/ui/MainActivity.kt`, `mobile/build.gradle.kts` (`androidx.biometric`).
 - **검증 기준:** 기본값 `OFF`, ON/OFF 전환 시 인증 필수, 백그라운드 5초 초과 복귀 시 잠금 작동, 잠금 중에도 녹음/인계 서비스 정상 유지, 미등록 기기 안내 표시 후 `OFF` 유지.
+
+### 11.6 사전 코드 리뷰 반영 수정 사항 & 실사용 시나리오 예외 검토표 (`v1.8`)
+| 영역 | 시나리오 / 예외 | 확정 동작 |
+| :--- | :--- | :--- |
+| **앱 잠금 (`FragmentActivity`)** | `BiometricPrompt` 기반 클래스 제약 | `MainActivity`를 `ComponentActivity` → **`FragmentActivity`** 로 변경 |
+| **앱 잠금 + 인계** | 잠금 ON + 워치 배터리 인계 알림 탭(`EXTRA_START_PHONE_HANDOFF`) | **`LaunchedEffect(handoffNonce)`를 잠금 오버레이 바깥에 배치** → 녹음 즉시 시작, UI 열람만 잠금 유지 |
+| **앱 잠금 유예 시간** | 백그라운드 전환 후 `5초 이내` / `5초 초과` 복귀 | `5초 이내` 재인증 생략, `5초 초과` 시 재인증 요구 |
+| **앱 잠금 토글** | ON↔OFF 변경 / 기기 잠금 미설정(`BIOMETRIC_ERROR_NONE_ENROLLED`) | 변경 전 본인 확인 필수, 미설정 시 `"기기 보안 잠금(지문/PIN)을 먼저 설정해 주세요"` 안내 후 OFF 유지 |
+| **Wear OS Tile & 컴플리케이션** | 최초 동의 전(`consentAccepted == false`) 탭 | `WearMainActivity` → `ConsentScreen` 진입 (무단 녹음 방지) |
+| **Wear OS Tile & 컴플리케이션** | 상태 표시 및 탭 경로 | `대기 중` / `녹음 중` / `감시 중` / `착용 대기 중` 표시, `FLAG_IMMUTABLE` `PendingIntent` / `LaunchAction` 사용 |
+| **재생 `±10초` · 증폭** | `0초` 미만 / `총 길이` 초과 이동 | `coerceIn(0, duration)` 안전 클램핑 |
+| **재생 `±10초` · 증폭** | `LoudnessEnhancer` 미지원 / 클립 전환·종료 | 예외 포착 시 버튼 숨김/비활성 폴백, `enhancer?.release()`를 `player?.release()` **보다 먼저** 호출 |
+| **파형 · 무음 스킵 (`v1.8.0-b`)** | 60분+ AAC 장시간 파일 & 탐색 오차 | PCM 전체 버퍼링 금지 → **96개 `FloatArray` 버킷 스트리밍 집계** + `Dispatchers.IO` + `finally` 해제 + `seekTo(ms, SEEK_CLOSEST_SYNC)` + `lastSkippedRangeEndMs` 중복 점프 차단 |

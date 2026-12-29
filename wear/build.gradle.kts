@@ -13,8 +13,8 @@ android {
         applicationId = "app.wristblackbox"
         minSdk = 30 // Wear OS 3.0+
         targetSdk = 35
-        versionCode = 174
-        versionName = "1.7.4"
+        versionCode = 180
+        versionName = "1.8.0"
 
         ndk {
             // Wear OS 64-bit compliance (required Sep 15, 2026)
@@ -91,4 +91,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.play.services.wearable)
+    implementation(libs.androidx.wear.tiles)
+    implementation(libs.androidx.wear.protolayout)
+    implementation(libs.androidx.wear.complications.ktx)
+    implementation(libs.guava.android)
 }

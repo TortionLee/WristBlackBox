@@ -3,6 +3,14 @@
 모든 버전 이력은 실제 Git 커밋과 GitHub Actions `Android Cloud CI` 실행 결과를 기준으로 기록한다.  
 실기기 검증 여부는 별도 표기한다.
 
+## [v1.8.0] (`v1.8.0-a`) — 2026-12-29 *(패키징 완료 · CI #34 및 실기기 검증 대기)*
+- **변경:**
+  - **폰 재생 컨트롤:** `±10초` 이동(`coerceIn(0, duration)`) 및 `LoudnessEnhancer` 기반 `음량 증폭`(+9 dB) 토글 추가(미지원 예외 폴백, `player.release()` 전 해제).
+  - **폰 앱 잠금(기본 OFF):** `MainActivity` → `FragmentActivity` 전환, `BiometricPrompt`(`BIOMETRIC_STRONG | DEVICE_CREDENTIAL`), 5초 백그라운드 유예, ON/OFF 토글 본인 확인, `EXTRA_START_PHONE_HANDOFF` 잠금 외부 즉시 실행 보장.
+  - **워치 Tile & 컴플리케이션:** `WbbTileService` / `WbbComplicationService` 추가(`대기 중`·`녹음 중`·`감시 중`·`착용 대기 중` 표시, `FLAG_IMMUTABLE` 진입, `consentAccepted` 보호).
+  - **의존성:** `androidx.biometric:1.1.0`, `androidx.fragment:fragment-ktx:1.8.5`, `androidx.wear.tiles:1.4.1`, `androidx.wear.protolayout:1.2.1`, `watchface-complications-data-source-ktx:1.2.1`, `guava:33.3.1-android`.
+  - *참고:* `v1.8.0-b` (`파형 스크러빙 · 무음 스킵 재생`)는 다음 단계로 분리 예정.
+
 ## [v1.7.4] — 2026-12-29
 - **Commit:** `fd766fe` · **CI #30 PASSED** (`52344722558`, `6m 40s`)
 - **변경:**

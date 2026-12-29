@@ -13,8 +13,8 @@ android {
         applicationId = "app.wristblackbox"
         minSdk = 26
         targetSdk = 35
-        versionCode = 174
-        versionName = "1.7.4"
+        versionCode = 180
+        versionName = "1.8.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -94,4 +94,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.play.services.wearable)
     implementation(libs.play.billing.ktx)
+    implementation(libs.androidx.fragment.ktx)
+    implementation(libs.androidx.biometric)
 }

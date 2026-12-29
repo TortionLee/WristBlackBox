@@ -18,4 +18,6 @@
     <string name="meta_retention_days">%1$d일</string>
     <string name="meta_segments">%1$d개</string>
     <string name="low_battery_badge">배터리 부족</string>
+    <string name="tile_label">리스트 블랙박스</string>
+    <string name="complication_label">리스트 블랙박스</string>
 </resources>

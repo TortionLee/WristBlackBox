@@ -18,4 +18,6 @@
     <string name="meta_retention_days">%1$dd</string>
     <string name="meta_segments">%1$d clips</string>
     <string name="low_battery_badge">Low battery</string>
+    <string name="tile_label">Wrist BlackBox</string>
+    <string name="complication_label">Wrist BlackBox</string>
 </resources>

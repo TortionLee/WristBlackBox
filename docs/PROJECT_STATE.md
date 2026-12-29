@@ -4,7 +4,7 @@
 > 최종 갱신: **2026-12-29**
 
 ## 1. 현재 기준선
-- **버전:** **`v1.7.4`** (`versionCode = 174`, `versionName = "1.7.4"`)
+- **버전:** **`v1.8.0-a`** 패키징 완료 (`versionCode = 180`, `versionName = "1.8.0"` — **CI #34 및 실기기 검증 대기**, 직전 Green 기준선 `v1.7.4` / `fd766fe` CI #30)
 - **기준 커밋:** **`fd766fe`** (`fd766fef257d37533f125cf5e46763254066ff36`, `main`)
 - **GitHub Actions CI:** **Android Cloud CI #30 — SUCCESS**
   - Run ID: `52344722558` · 소요 시간: `6m 40s` (잡 `6m 33s`)

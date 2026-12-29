@@ -6,9 +6,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import android.media.MediaPlayer
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
+import app.wristblackbox.mobile.security.AppLockManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -135,8 +137,28 @@ private sealed interface TimelineEntry {
     }
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val pendingHandoffNonce = mutableIntStateOf(0)
+    private val isAppLocked = mutableStateOf(false)
+    private val appLockEnabledState = mutableStateOf(false)
+    private var lastBackgroundAtMs: Long = 0L
+
+    override fun onStart() {
+        super.onStart()
+        val enabled = AppLockManager.isEnabled(this)
+        appLockEnabledState.value = enabled
+        if (enabled && lastBackgroundAtMs > 0L) {
+            val awayMs = System.currentTimeMillis() - lastBackgroundAtMs
+            if (awayMs > AppLockManager.BACKGROUND_GRACE_MS) {
+                isAppLocked.value = true
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        lastBackgroundAtMs = System.currentTimeMillis()
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -150,6 +172,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val app = application as WristBlackBoxMobileApp
         val prefs = getSharedPreferences("wbb_mobile_prefs", Context.MODE_PRIVATE)
+        val initialLockEnabled = AppLockManager.isEnabled(this)
+        appLockEnabledState.value = initialLockEnabled
+        if (savedInstanceState == null && initialLockEnabled) {
+            isAppLocked.value = true
+        }
 
         setContent {
             WristBlackBoxTheme {
@@ -224,7 +251,31 @@ class MainActivity : ComponentActivity() {
                     onDispose { app.syncClient.stopListening() }
                 }
 
-                if (!consentAccepted) {
+                val locked by isAppLocked
+                val appLockEnabled by appLockEnabledState
+                LaunchedEffect(locked, appLockEnabled) {
+                    if (locked && appLockEnabled) {
+                        AppLockManager.authenticate(
+                            activity = this@MainActivity,
+                            onSuccess = { isAppLocked.value = false },
+                            onError = { /* keep lock screen visible for retry */ }
+                        )
+                    }
+                }
+
+                if (locked && appLockEnabled) {
+                    AppLockOverlay(
+                        onUnlock = {
+                            AppLockManager.authenticate(
+                                activity = this@MainActivity,
+                                onSuccess = { isAppLocked.value = false },
+                                onError = { msg ->
+                                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+                    )
+                } else if (!consentAccepted) {
                     MobileConsentScreen {
                         prefs.edit().putBoolean("consent_accepted", true).apply()
                         consentAccepted = true
@@ -452,6 +503,37 @@ class MainActivity : ComponentActivity() {
                                                 Toast.makeText(this@MainActivity, "폰 단독/백업 녹음용 마이크 권한을 요청합니다.", Toast.LENGTH_SHORT).show()
                                                 phoneAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                             }
+                                        }
+                                    },
+                                    appLockEnabled = appLockEnabled,
+                                    onToggleAppLock = { target ->
+                                        if (!AppLockManager.canAuthenticate(this@MainActivity)) {
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                "기기 보안 잠금(지문/PIN)을 먼저 설정해 주세요",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            AppLockManager.setEnabled(this@MainActivity, false)
+                                            appLockEnabledState.value = false
+                                        } else {
+                                            AppLockManager.authenticate(
+                                                activity = this@MainActivity,
+                                                title = if (target) "앱 잠금 켜기" else "앱 잠금 끄기",
+                                                subtitle = "설정을 변경하려면 본인 확인이 필요합니다",
+                                                onSuccess = {
+                                                    AppLockManager.setEnabled(this@MainActivity, target)
+                                                    appLockEnabledState.value = target
+                                                    isAppLocked.value = false
+                                                    Toast.makeText(
+                                                        this@MainActivity,
+                                                        if (target) "앱 잠금이 활성화되었습니다." else "앱 잠금이 해제되었습니다.",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                },
+                                                onError = { msg ->
+                                                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
                                         }
                                     },
                                     debugProOverride = debugProOverride,
@@ -1438,8 +1520,13 @@ private fun ImportedClipsTab(
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var totalDurationMs by remember { mutableLongStateOf(0L) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var enhancer by remember { mutableStateOf<LoudnessEnhancer?>(null) }
+    var boostEnabled by remember { mutableStateOf(false) }
+    var boostSupported by remember { mutableStateOf(true) }
 
     fun releasePlayer() {
+        runCatching { enhancer?.release() }
+        enhancer = null
         runCatching { player?.stop() }
         runCatching { player?.release() }
         player = null
@@ -1614,6 +1701,15 @@ private fun ImportedClipsTab(
                                                 }
                                                 mp.setOnPreparedListener { ready ->
                                                     totalDurationMs = ready.duration.toLong()
+                                                    runCatching { enhancer?.release() }
+                                                    enhancer = runCatching {
+                                                        LoudnessEnhancer(ready.audioSessionId).apply {
+                                                            setTargetGain(900)
+                                                            enabled = boostEnabled
+                                                        }
+                                                    }.onFailure {
+                                                        boostSupported = false
+                                                    }.getOrNull()
                                                     ready.start()
                                                     playingClipId = clip.requestId
                                                     isPaused = false
@@ -1639,6 +1735,54 @@ private fun ImportedClipsTab(
                                 Text(if (isActive && !isPaused) "일시정지" else "재생")
                             }
                             if (isActive) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val mp = player ?: return@OutlinedButton
+                                        val target = (currentPositionMs - 10_000L).coerceIn(0L, totalDurationMs.coerceAtLeast(0L))
+                                        runCatching { mp.seekTo(target.toInt()) }
+                                        currentPositionMs = target
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
+                                    Text("-10초", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val mp = player ?: return@OutlinedButton
+                                        val target = (currentPositionMs + 10_000L).coerceIn(0L, totalDurationMs.coerceAtLeast(0L))
+                                        runCatching { mp.seekTo(target.toInt()) }
+                                        currentPositionMs = target
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
+                                    Text("+10초", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                }
+                                if (boostSupported) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val next = !boostEnabled
+                                            boostEnabled = next
+                                            runCatching {
+                                                enhancer?.enabled = next
+                                            }.onFailure {
+                                                boostSupported = false
+                                                boostEnabled = false
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (boostEnabled) "증폭 ON" else "음량 증폭",
+                                            fontSize = 11.sp,
+                                            color = if (boostEnabled) AppColors.Primary else AppColors.TextSecondary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                                 OutlinedButton(
                                     onClick = { releasePlayer() },
                                     shape = RoundedCornerShape(10.dp)
@@ -1768,6 +1912,8 @@ private fun SettingsAndProTab(
     phoneRecState: PhoneRecState,
     phoneStartReason: PhoneStartReason,
     onTogglePhoneRecording: () -> Unit,
+    appLockEnabled: Boolean,
+    onToggleAppLock: (Boolean) -> Unit,
     debugProOverride: Boolean,
     onToggleDebugProOverride: (Boolean) -> Unit,
     onPurchasePro: () -> Unit,
@@ -2097,6 +2243,42 @@ private fun SettingsAndProTab(
                             softWrap = false
                         )
                     }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AppColors.Border, RoundedCornerShape(16.dp))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "앱 잠금",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = AppColors.TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "지문·얼굴 또는 기기 PIN으로 보관함과 설정을 보호합니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = appLockEnabled,
+                        onCheckedChange = { onToggleAppLock(it) }
+                    )
                 }
             }
         }
@@ -2671,4 +2853,45 @@ private fun FreeSlicePickerDialog(
             }
         }
     )
+}
+
+
+@Composable
+private fun AppLockOverlay(onUnlock: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AppColors.Background)
+            .padding(28.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                painter = painterResource(R.drawable.ic_lock),
+                contentDescription = null,
+                tint = AppColors.Primary,
+                modifier = Modifier.size(48.dp)
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "리스트 블랙박스 잠금됨",
+                style = MaterialTheme.typography.titleMedium,
+                color = AppColors.TextPrimary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "진행 중인 녹음 및 배터리 인계는 그대로 유지됩니다.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AppColors.TextSecondary
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            Button(
+                onClick = onUnlock,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary)
+            ) {
+                Text("잠금 해제")
+            }
+        }
+    }
 }
