@@ -3,7 +3,14 @@
 모든 버전 이력은 실제 Git 커밋과 GitHub Actions `Android Cloud CI` 실행 결과를 기준으로 기록한다.  
 실기기 검증 여부는 별도 표기한다.
 
-## [v1.8.0] (`v1.8.0-a`) — 2026-12-29 *(패키징 완료 · CI #34 및 실기기 검증 대기)*
+## [v1.8.1] — 2026-12-29 *(패키징 완료 · CI #35 및 실기기 검증 대기)*
+- **변경:**
+  - **API 26–29 `BiometricManager` 안전 분기:** `SDK_INT >= Build.VERSION_CODES.R` 분기 및 구버전 폴백(`"이 기기에서는 앱 잠금을 지원하지 않아요"`) 추가.
+  - **워치 Tile & 컴플리케이션 즉시 갱신:** `WearSurfaceUpdater.requestWearSurfaceUpdates(context)`를 `RecordingService` 녹음 시작/중지/착용 대기 전환 시 호출.
+  - **파형 스크러빙 · 무음 스킵 재생:** `WaveformExtractor.kt`(96개 버킷 스트리밍 집계 + `cacheDir/waveforms/` 캐시 + `체크핀` 마커 오버레이 + `SEEK_CLOSEST_SYNC` + `lastSkippedRangeEndMs` 가드, 원본 `.m4a`/SHA-256 불변).
+
+## [v1.8.0] (`v1.8.0-a`) — 2026-12-29
+- **Commit:** `d7c6fe6` · **CI #34 PASSED** (`52465410210`, `9m 58s`, `debug-apks` `28 MB`, `core-test-and-lint-reports` `76.9 KB`)
 - **변경:**
   - **폰 재생 컨트롤:** `±10초` 이동(`coerceIn(0, duration)`) 및 `LoudnessEnhancer` 기반 `음량 증폭`(+9 dB) 토글 추가(미지원 예외 폴백, `player.release()` 전 해제).
   - **폰 앱 잠금(기본 OFF):** `MainActivity` → `FragmentActivity` 전환, `BiometricPrompt`(`BIOMETRIC_STRONG | DEVICE_CREDENTIAL`), 5초 백그라운드 유예, ON/OFF 토글 본인 확인, `EXTRA_START_PHONE_HANDOFF` 잠금 외부 즉시 실행 보장.

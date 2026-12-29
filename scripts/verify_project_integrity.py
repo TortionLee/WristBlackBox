@@ -217,7 +217,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.8.0 (code 180)", 'versionName = "1.8.0"' in wear_gradle and 'versionName = "1.8.0"' in mobile_gradle and "versionCode = 180" in wear_gradle and "versionCode = 180" in mobile_gradle)
+check("Version bumped to 1.8.1 (code 181)", 'versionName = "1.8.1"' in wear_gradle and 'versionName = "1.8.1"' in mobile_gradle and "versionCode = 181" in wear_gradle and "versionCode = 181" in mobile_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -367,6 +367,13 @@ check("v1.8.0-a: MainActivity extends FragmentActivity", "class MainActivity : F
 check("v1.8.0-a: AppLockManager uses BiometricPrompt & BIOMETRIC_STRONG", "BiometricPrompt" in app_lock_kt and "BIOMETRIC_STRONG" in app_lock_kt)
 check("v1.8.0-a: LibraryTab uses LoudnessEnhancer with release before player", "LoudnessEnhancer" in main_act and "enhancer?.release()" in main_act)
 check("v1.8.0-a: Wear Tile & Complication services declared with bind permissions", "BIND_TILE_PROVIDER" in wear_manifest and "BIND_COMPLICATION_PROVIDER" in wear_manifest and "WbbTileService" in tile_kt and "WbbComplicationService" in comp_kt)
+
+# 29. v1.8.1 Waveform, API 26-29 Biometric Guard & Instant Tile Refresh guards
+wf_kt = (ROOT / "mobile/src/main/kotlin/app/wristblackbox/mobile/audio/WaveformExtractor.kt").read_text(encoding="utf-8")
+upd_kt = (ROOT / "wear/src/main/kotlin/app/wristblackbox/wear/tile/WearSurfaceUpdater.kt").read_text(encoding="utf-8")
+check("v1.8.1: AppLockManager guards API 26-29 with SDK_INT >= Build.VERSION_CODES.R", "SDK_INT >= Build.VERSION_CODES.R" in app_lock_kt)
+check("v1.8.1: WearSurfaceUpdater calls TileService.getUpdater requestUpdate", "requestUpdate(" in upd_kt and "requestUpdateAll()" in upd_kt and "requestWearSurfaceUpdates(" in rec_svc)
+check("v1.8.1: WaveformExtractor uses 96 buckets & MainActivity uses SEEK_CLOSEST_SYNC", "BUCKET_COUNT = 96" in wf_kt and "SEEK_CLOSEST_SYNC" in main_act and "lastSkippedRangeEndMs" in main_act)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

@@ -1,6 +1,7 @@
 package app.wristblackbox.mobile.security
 
 import android.content.Context
+import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -15,9 +16,12 @@ object AppLockManager {
     private const val KEY_ENABLED = "app_lock_enabled"
     const val BACKGROUND_GRACE_MS = 5_000L
 
-    private const val ALLOWED_AUTHENTICATORS =
+    private const val STRONG_AUTHENTICATORS =
         BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
+
+    private const val LEGACY_AUTHENTICATORS =
+        BiometricManager.Authenticators.BIOMETRIC_WEAK
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -30,10 +34,16 @@ object AppLockManager {
             .apply()
     }
 
-    fun canAuthenticate(context: Context): Boolean =
-        BiometricManager.from(context).canAuthenticate(ALLOWED_AUTHENTICATORS) ==
-            BiometricManager.BIOMETRIC_SUCCESS
+    fun canAuthenticate(context: Context): Boolean = runCatching {
+        val manager = BiometricManager.from(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            manager.canAuthenticate(STRONG_AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
+        } else {
+            manager.canAuthenticate(LEGACY_AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
+        }
+    }.getOrDefault(false)
 
+    @Suppress("DEPRECATION")
     fun authenticate(
         activity: FragmentActivity,
         title: String = "리스트 블랙박스 잠금 해제",
@@ -53,12 +63,14 @@ object AppLockManager {
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
-                    val msg = if (errorCode == BiometricPrompt.ERROR_NO_BIOMETRICS ||
-                        errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL
-                    ) {
-                        "기기 보안 잠금(지문/PIN)을 먼저 설정해 주세요"
-                    } else {
-                        "인증이 취소되었습니다."
+                    val msg = when (errorCode) {
+                        BiometricPrompt.ERROR_NO_BIOMETRICS,
+                        BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL ->
+                            "기기 보안 잠금(지문/PIN)을 먼저 설정해 주세요"
+                        BiometricPrompt.ERROR_HW_NOT_PRESENT,
+                        BiometricPrompt.ERROR_HW_UNAVAILABLE ->
+                            "이 기기에서는 앱 잠금을 지원하지 않아요"
+                        else -> "인증이 취소되었습니다."
                     }
                     onError(msg)
                 }
@@ -69,13 +81,22 @@ object AppLockManager {
             }
         )
 
-        val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .setAllowedAuthenticators(ALLOWED_AUTHENTICATORS)
-            .build()
+        val promptInfo = runCatching {
+            val builder = BiometricPrompt.PromptInfo.Builder()
+                .setTitle(title)
+                .setSubtitle(subtitle)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setAllowedAuthenticators(STRONG_AUTHENTICATORS)
+            } else {
+                builder.setDeviceCredentialAllowed(true)
+            }
+            builder.build()
+        }.getOrElse {
+            onError("이 기기에서는 앱 잠금을 지원하지 않아요")
+            return
+        }
 
         runCatching { prompt.authenticate(promptInfo) }
-            .onFailure { onError("기기 보안 잠금(지문/PIN)을 먼저 설정해 주세요") }
+            .onFailure { onError("이 기기에서는 앱 잠금을 지원하지 않아요") }
     }
 }

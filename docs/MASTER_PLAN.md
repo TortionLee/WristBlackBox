@@ -334,3 +334,8 @@ val promptInfo = BiometricPrompt.PromptInfo.Builder()
 | **재생 `±10초` · 증폭** | `0초` 미만 / `총 길이` 초과 이동 | `coerceIn(0, duration)` 안전 클램핑 |
 | **재생 `±10초` · 증폭** | `LoudnessEnhancer` 미지원 / 클립 전환·종료 | 예외 포착 시 버튼 숨김/비활성 폴백, `enhancer?.release()`를 `player?.release()` **보다 먼저** 호출 |
 | **파형 · 무음 스킵 (`v1.8.0-b`)** | 60분+ AAC 장시간 파일 & 탐색 오차 | PCM 전체 버퍼링 금지 → **96개 `FloatArray` 버킷 스트리밍 집계** + `Dispatchers.IO` + `finally` 해제 + `seekTo(ms, SEEK_CLOSEST_SYNC)` + `lastSkippedRangeEndMs` 중복 점프 차단 |
+
+### 11.7 `v1.8.1` 확정 반영 사항 (CI #34 Green 기반 보강)
+- **API 26–29 `BiometricManager` 안전 분기:** `Build.VERSION.SDK_INT >= Build.VERSION_CODES.R`에서만 `BIOMETRIC_STRONG | DEVICE_CREDENTIAL`을 사용하고, API 26–29에서는 `BIOMETRIC_WEAK` / `setDeviceCredentialAllowed(true)` 및 `runCatching` 폴백(`"이 기기에서는 앱 잠금을 지원하지 않아요"`)으로 크래시를 원천 차단.
+- **즉시 워치 표면 갱신(`requestWearSurfaceUpdates`):** `RecordingService` 녹음 시작/중지/착용 대기 전환 시 `TileService.getUpdater().requestUpdate(...)`와 `ComplicationDataSourceUpdateRequester.requestUpdateAll()`을 `runCatching`으로 즉시 호출.
+- **스트리밍 96 버킷 `WaveformExtractor` & 무음 스킵 재생:** `Dispatchers.IO`에서 `MediaExtractor` + `MediaCodec` PCM을 **96개 `FloatArray` 버킷(`0f..1f`)** 으로 직접 집계(전체 PCM 버퍼링 금지), `cacheDir/waveforms/` 사이드카 캐시, `체크핀` 마커 오버레이, `무음 스킵 재생`(`< 0.08f`, `>= 1_500ms`, `seekTo(ms, SEEK_CLOSEST_SYNC)`, `lastSkippedRangeEndMs` 가드, 원본 `.m4a`/SHA-256 불변).

@@ -11,6 +11,14 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.fragment.app.FragmentActivity
 import app.wristblackbox.mobile.security.AppLockManager
+import app.wristblackbox.mobile.audio.WaveformExtractor
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1523,6 +1531,11 @@ private fun ImportedClipsTab(
     var enhancer by remember { mutableStateOf<LoudnessEnhancer?>(null) }
     var boostEnabled by remember { mutableStateOf(false) }
     var boostSupported by remember { mutableStateOf(true) }
+    var waveformPeaks by remember { mutableStateOf<FloatArray?>(null) }
+    var isLoadingWaveform by remember { mutableStateOf(false) }
+    var skipSilenceEnabled by remember { mutableStateOf(false) }
+    var silenceRanges by remember { mutableStateOf<List<WaveformExtractor.SilenceRange>>(emptyList()) }
+    var lastSkippedRangeEndMs by remember { mutableLongStateOf(-1L) }
 
     fun releasePlayer() {
         runCatching { enhancer?.release() }
@@ -1534,16 +1547,47 @@ private fun ImportedClipsTab(
         isPaused = false
         currentPositionMs = 0L
         totalDurationMs = 0L
+        waveformPeaks = null
+        isLoadingWaveform = false
+        silenceRanges = emptyList()
+        lastSkippedRangeEndMs = -1L
     }
 
     DisposableEffect(Unit) {
         onDispose { releasePlayer() }
     }
 
-    LaunchedEffect(playingClipId, isPaused) {
+    LaunchedEffect(playingClipId, totalDurationMs) {
+        val activeId = playingClipId ?: return@LaunchedEffect
+        val activeClip = clips.firstOrNull { it.requestId == activeId } ?: return@LaunchedEffect
+        val file = resolveFile(activeClip)
+        if (file.exists()) {
+            isLoadingWaveform = true
+            val peaks = WaveformExtractor.extractOrLoad(context, file)
+            waveformPeaks = peaks
+            silenceRanges = WaveformExtractor.findSilenceRanges(peaks, totalDurationMs)
+            isLoadingWaveform = false
+        }
+    }
+
+    LaunchedEffect(playingClipId, isPaused, skipSilenceEnabled, silenceRanges) {
         while (playingClipId != null && !isPaused && player != null) {
-            currentPositionMs = runCatching { player?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
-            delay(350L)
+            val pos = runCatching { player?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
+            currentPositionMs = pos
+            if (skipSilenceEnabled && silenceRanges.isNotEmpty()) {
+                val hit = silenceRanges.firstOrNull { pos in it.startMs until (it.endMs - 150L) }
+                if (hit != null && hit.endMs != lastSkippedRangeEndMs) {
+                    lastSkippedRangeEndMs = hit.endMs
+                    val target = hit.endMs.coerceIn(0L, totalDurationMs.coerceAtLeast(0L))
+                    runCatching {
+                        player?.seekTo(target, MediaPlayer.SEEK_CLOSEST_SYNC)
+                    }.onFailure {
+                        runCatching { player?.seekTo(target.toInt()) }
+                    }
+                    currentPositionMs = target
+                }
+            }
+            delay(300L)
         }
     }
 
@@ -1646,15 +1690,58 @@ private fun ImportedClipsTab(
                         if (isActive && totalDurationMs > 0L) {
                             Spacer(modifier = Modifier.height(10.dp))
                             val progress = (currentPositionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                color = AppColors.Primary,
-                                trackColor = AppColors.SurfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                            )
+                            val peaks = waveformPeaks
+                            if (peaks != null && peaks.isNotEmpty()) {
+                                val markerFractions = remember(clip.requestId) {
+                                    // Bookmark ticks overlaid when clip range has saved 체크핀 timestamps
+                                    emptyList<Float>()
+                                }
+                                WaveformScrubBar(
+                                    peaks = peaks,
+                                    progress = progress,
+                                    markerFractions = markerFractions,
+                                    onSeekFraction = { frac ->
+                                        val target = (frac * totalDurationMs).toLong().coerceIn(0L, totalDurationMs.coerceAtLeast(0L))
+                                        lastSkippedRangeEndMs = -1L
+                                        runCatching {
+                                            player?.seekTo(target, MediaPlayer.SEEK_CLOSEST_SYNC)
+                                        }.onFailure {
+                                            runCatching { player?.seekTo(target.toInt()) }
+                                        }
+                                        currentPositionMs = target
+                                    }
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    progress = { if (isLoadingWaveform) progress else progress },
+                                    color = AppColors.Primary,
+                                    trackColor = AppColors.SurfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                FilterChip(
+                                    selected = skipSilenceEnabled,
+                                    onClick = {
+                                        skipSilenceEnabled = !skipSilenceEnabled
+                                        lastSkippedRangeEndMs = -1L
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (skipSilenceEnabled) "무음 스킵 ON" else "무음 스킵 재생",
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                )
+                            }
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2892,6 +2979,62 @@ private fun AppLockOverlay(onUnlock: () -> Unit) {
             ) {
                 Text("잠금 해제")
             }
+        }
+    }
+}
+
+
+@Composable
+private fun WaveformScrubBar(
+    peaks: FloatArray,
+    progress: Float,
+    markerFractions: List<Float>,
+    onSeekFraction: (Float) -> Unit
+) {
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    onSeekFraction(frac)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    onSeekFraction(frac)
+                }
+            }
+    ) {
+        val count = peaks.size
+        if (count == 0) return@Canvas
+        val barSlot = size.width / count.toFloat()
+        val barWidth = (barSlot * 0.62f).coerceAtLeast(1.5f)
+        val midY = size.height / 2f
+        val maxBarH = size.height * 0.88f
+
+        for (i in 0 until count) {
+            val frac = i.toFloat() / count.toFloat()
+            val h = (peaks[i] * maxBarH).coerceAtLeast(3f)
+            val x = i * barSlot + (barSlot - barWidth) / 2f
+            drawRoundRect(
+                color = if (frac <= progress) AppColors.Primary else AppColors.SurfaceVariant,
+                topLeft = Offset(x, midY - h / 2f),
+                size = Size(barWidth, h),
+                cornerRadius = CornerRadius(2f, 2f)
+            )
+        }
+        markerFractions.forEach { mf ->
+            val mx = (mf.coerceIn(0f, 1f)) * size.width
+            drawLine(
+                color = AppColors.Emerald,
+                start = Offset(mx, 0f),
+                end = Offset(mx, size.height),
+                strokeWidth = 3f
+            )
         }
     }
 }

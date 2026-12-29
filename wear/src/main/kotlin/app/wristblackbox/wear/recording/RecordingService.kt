@@ -30,6 +30,7 @@ import app.wristblackbox.core.model.AudioQualityPreset
 import app.wristblackbox.core.model.GapReason
 import app.wristblackbox.core.model.RecordingMode
 import app.wristblackbox.wear.R
+import app.wristblackbox.wear.tile.requestWearSurfaceUpdates
 import app.wristblackbox.wear.WristBlackBoxWearApp
 import app.wristblackbox.wear.sync.WearDataLayerService
 import app.wristblackbox.wear.ui.WearMainActivity
@@ -240,7 +241,8 @@ class RecordingService : Service() {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 )
             } else {
-                startForeground(NOTIFICATION_ID, notification)
+                requestWearSurfaceUpdates(this)
+        startForeground(NOTIFICATION_ID, notification)
             }
             true
         } catch (e: Exception) {
@@ -735,6 +737,7 @@ class RecordingService : Service() {
         pausedByOffWrist = false
         eventAudioPausedByFocus = false
         repository.setOffWristWaiting(false)
+        requestWearSurfaceUpdates(this)
         repository.setRecordingStartEpochMs(System.currentTimeMillis())
         updateNotificationText(getString(R.string.notif_recording_text))
         if (activeMode == RecordingMode.EVENT_TRIGGERED) {
@@ -766,6 +769,7 @@ class RecordingService : Service() {
         repository.updateLiveDbfs(-96.0)
         repository.setActiveEventLabel("착용 대기 중")
         repository.setOffWristWaiting(true)
+        requestWearSurfaceUpdates(this)
         repository.setRecordingFlag(true) // FGS still armed for instant resume
         updateNotificationText("착용 대기 중 · 워치를 착용하면 자동 재개됩니다")
         serviceScope.launch {
@@ -783,6 +787,7 @@ class RecordingService : Service() {
             return
         }
         repository.setOffWristWaiting(false)
+        requestWearSurfaceUpdates(this)
         repository.setActiveEventLabel(null)
         acquireWakeLock()
         requestAudioFocus()
@@ -832,6 +837,7 @@ class RecordingService : Service() {
         wristMonitor?.stop()
         pausedByOffWrist = false
         repository.setOffWristWaiting(false)
+        requestWearSurfaceUpdates(this)
         rotationJob?.cancel()
         rotationJob = null
         val prevJob = eventJob
