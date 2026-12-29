@@ -51,8 +51,9 @@
 - **[P1]** 릴리스 키스토어 + Play Console 설정 및 스크린샷 제작
 - **[P2]** Node.js 20 deprecation 대비 GitHub Actions 워크플로 액션 버전 업데이트 검토
 
-### 차기 버전 로드맵 참조 (`docs/MASTER_PLAN.md` 10절)
-- **`v1.8` (출시 전 우선):** Wear OS Tile & 컴플리케이션 원탭 실행, 재생 화면 ±10초 이동 · 음량 증폭, 파형 스크러빙 · 무음 스킵 재생, 생체/PIN 앱 잠금.
+### 차기 버전 로드맵 참조 (`docs/MASTER_PLAN.md` 10~11절 — `v1.8` 상세 설계 확정)
+- **`v1.8.0-a` (저위험 · 빠른 체감):** 재생 화면 `±10초 이동 · 음량 증폭` + `생체/PIN 앱 잠금`(기본 OFF, `BIOMETRIC_STRONG | DEVICE_CREDENTIAL`) + `Wear OS Tile / 컴플리케이션 원탭 실행`.
+- **`v1.8.0-b` (백그라운드 분석 · 인터랙티브 UI):** `파형 스크러빙 · 무음 스킵 재생`(`WaveformExtractor` 96 피크 캐시 + `체크핀` 마커 오버레이, 원본 SHA-256 불변).
 - **`v2.0` (AI Pack 구독형):** 한국어 STT · 화자 분리 · 요약 · 대화 검색/질문 (DayHack 대응, 월 쿼터 적용), `drive.file` OAuth 자동 클라우드 백업.
 
 ## 6. 다음 재개 지점 (Exact Next Resume Point)

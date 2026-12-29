@@ -156,3 +156,168 @@ flowchart TD
 | **`v1.8` (출시 전 우선)** | 4 | **생체/PIN 앱 잠금** | 민감한 녹음 파일 프라이버시 보호 강화 |
 | **`v2.0` (AI Pack 구독형)** | 5 | **한국어 STT · 화자 분리 · 요약 · 대화 검색/질문** | DayHack 대응, 월 쿼터 적용으로 LLM/STT 변동비 방어 |
 | **`v2.0` (AI Pack / Base 확장)** | 6 | **`drive.file` OAuth 자동 클라우드 백업** | SAF 수동 폴더 지정을 넘어선 원터치 Google 드라이브 연동 |
+
+## 11. `v1.8` 상세 설계 (출시 전 UX · 보안 4대 기능)
+
+> 기준: **Docs-First 설계 확정본** (`v1.7.4` 코드 미변경 상태).  
+> 모든 신규 기능은 기존 녹음·배터리 인계·SHA-256 무결성 검증을 절대 방해하거나 원본 `.m4a` 파일을 변형하지 않는다.
+
+### 11.1 구현 순서 (2단계 롤아웃)
+1. **`v1.8.0-a` (저위험 · 빠른 체감):** `±10초 이동 · 음량 증폭` + `생체/PIN 앱 잠금` + `Wear OS Tile / 컴플리케이션 원탭 실행`
+2. **`v1.8.0-b` (백그라운드 분석 · 인터랙티브 UI):** `파형 스크러빙 · 무음 스킵 재생` (`WaveformExtractor` + 캐시 + `체크핀` 마커 오버레이)
+
+---
+
+### 11.2 Wear OS Tile & 컴플리케이션 원탭 실행
+- **사용 API:** AndroidX Wear Tiles / ProtoLayout & Watch Face Complication DataSource API (**추가 민감 권한 0개**).
+- **표시 상태:** 현재 워치 스냅샷(`대기 중` / `녹음 중` / `감시 중` / `착용 대기 중`)을 간결하게 표시.
+- **탭 동작:** `WearMainActivity` 실행 또는 기존 `ACTION_QUICK_TOGGLE` 인텐트 호출.
+- **예외 처리(Fallback):** 첫 실행 동의 미완료(`consentAccepted == false`) 시 조용히 마이크를 켜지 않고 `ConsentScreen`으로 안전 이동.
+
+```mermaid
+flowchart TD
+    A["Tile / Complication 탭"] --> B{"consentAccepted?"}
+    B -- "아니오" --> C["WearMainActivity (ConsentScreen 표시)"]
+    B -- "예" --> D["ACTION_QUICK_TOGGLE → 녹음/감시 시작·중지"]
+    D --> E["스냅샷 갱신 → TileService.getUpdater().requestUpdate()"]
+```
+
+```kotlin
+// 의사코드 (Tile / Complication 탭 라우팅)
+fun buildLaunchIntent(context: Context, consentAccepted: Boolean): Intent =
+    if (!consentAccepted) {
+        Intent(context, WearMainActivity::class.java)
+    } else {
+        Intent(context, WearMainActivity::class.java).apply {
+            action = WearMainActivity.ACTION_QUICK_TOGGLE
+        }
+    }
+```
+
+- **대상 파일:** `wear/src/main/kotlin/app/wristblackbox/wear/tile/QuickRecordTileService.kt` (신규), `wear/src/main/kotlin/app/wristblackbox/wear/complication/RecordComplicationService.kt` (신규), `wear/src/main/AndroidManifest.xml`, `wear/build.gradle.kts`.
+- **검증 기준:** 타일/컴플리케이션 추가 후 4개 상태 문구 일치, 미동의 상태에서 마이크 무단 실행 없음, CI 빌드·Lint 통과.
+
+---
+
+### 11.3 재생 화면 `±10초 이동 · 음량 증폭`
+- **`±10초 이동`:** `MediaPlayer.seekTo((currentPos ± 10_000).coerceIn(0, duration))`.
+- **`음량 증폭`:** Android 표준 `LoudnessEnhancer(mediaPlayer.audioSessionId)` 기반 토글 (`OFF` / `+6 dB` / `+12 dB` 단계 또는 ON/OFF 스위치).
+- **예외 처리(Fallback):** 기기·드라이버 미지원 시 발생하는 `RuntimeException` / `UnsupportedOperationException`을 포착해 크래시 없이 증폭 버튼만 비활성/숨김 처리.
+
+```mermaid
+flowchart TD
+    A["재생 시작 (MediaPlayer.prepareAsync 완료)"] --> B["LoudnessEnhancer(audioSessionId) 초기화 시도"]
+    B -- "성공" --> C["증폭 버튼 활성화 (OFF / +6dB / +12dB)"]
+    B -- "미지원 예외" --> D["증폭 버튼 숨김/비활성 (일반 재생 유지)"]
+    E["-10초 / +10초 버튼 탭"] --> F["seekTo((currentPos ± 10_000).coerceIn(0, duration))"]
+```
+
+```kotlin
+// 의사코드 (안전한 음량 증폭)
+fun attachEnhancer(sessionId: Int): LoudnessEnhancer? = runCatching {
+    LoudnessEnhancer(sessionId).apply {
+        setTargetGain(0) // mB 단위: +6dB = 600, +12dB = 1200
+        enabled = false
+    }
+}.getOrNull()
+```
+
+- **대상 파일:** `mobile/src/main/kotlin/app/wristblackbox/mobile/ui/MainActivity.kt` (재생 컨트롤 영역).
+- **검증 기준:** 0초/끝 지점 경계에서 `-10초`/`+10초` 크래시 없음, 미지원 기기 예외 시 일반 재생 정상 동작, 클립 전환/종료 시 `enhancer.release()` 호출.
+
+---
+
+### 11.4 파형 스크러빙 · 무음 스킵 재생
+- **경량 피크 추출기 (`WaveformExtractor.kt`):** 백그라운드 코루틴에서 `MediaExtractor` + `MediaCodec`으로 `.m4a` 진폭을 디코딩하여 **96개 정규화 피크 바(`0f..1f`)** 로 다운샘플링.
+- **캐시:** 클립 ID 또는 SHA-256 접두어 키 기반의 작은 사이드카 JSON/바이너리 캐시 파일로 저장 → 같은 클립 재오픈 시 즉시 렌더링.
+- **인터랙티브 스크러빙:** 96개 바를 Canvas로 렌더링하고 **`체크핀` 타임스탬프 마커**를 바 위에 오버레이.
+- **`무음 스킵 재생` 토글:** 연속된 저에너지 구간(예: **`< 0.08f`가 `1.5초` 이상 지속**)을 감지하여 재생 중에만 `seekTo(silenceEndMs)`로 부드럽게 건너뛴다. **원본 `.m4a` 파일 및 SHA-256 해시는 절대 수정하지 않는다.**
+- **예외 처리(Fallback):** 60분+ 장시간 클립은 추출 중 스켈레톤/진행 바 표시, 피크 로딩 중에도 일반 재생은 즉시 가능.
+
+```mermaid
+flowchart TD
+    A["클립 재생 화면 진입"] --> B{"파형 캐시 존재?"}
+    B -- "예" --> C["96개 피크 즉시 로드 + 체크핀 마커 오버레이"]
+    B -- "아니오" --> D["스켈레톤 표시 (재생은 즉시 허용)"]
+    D --> E["백그라운드 WaveformExtractor (MediaExtractor+MediaCodec)"]
+    E --> F["96개 정규화 피크(0f..1f) 저장 → UI 갱신"]
+    C --> G{"무음 스킵 토글 ON?"}
+    F --> G
+    G -- "예" --> H["연속 <0.08f & >=1.5s 구간 감지 → seekTo(구간 끝)"]
+    G -- "아니오" --> I["일반 연속 재생"]
+```
+
+```kotlin
+// 의사코드 (무음 구간 계산 & 스킵)
+data class SilenceRange(val startMs: Long, val endMs: Long)
+
+fun findSilenceRanges(
+    peaks: FloatArray, // length = 96
+    durationMs: Long,
+    threshold: Float = 0.08f,
+    minSilenceMs: Long = 1_500L
+): List<SilenceRange> {
+    if (peaks.isEmpty() || durationMs <= 0L) return emptyList()
+    val binMs = durationMs / peaks.size.toFloat()
+    val out = mutableListOf<SilenceRange>()
+    var runStart = -1
+    for (i in peaks.indices) {
+        if (peaks[i] < threshold) {
+            if (runStart < 0) runStart = i
+        } else if (runStart >= 0) {
+            val s = (runStart * binMs).toLong()
+            val e = (i * binMs).toLong()
+            if (e - s >= minSilenceMs) out.add(SilenceRange(s, e))
+            runStart = -1
+        }
+    }
+    if (runStart >= 0) {
+        val s = (runStart * binMs).toLong()
+        if (durationMs - s >= minSilenceMs) out.add(SilenceRange(s, durationMs))
+    }
+    return out
+}
+```
+
+- **대상 파일:** `mobile/src/main/kotlin/app/wristblackbox/mobile/data/WaveformExtractor.kt` (신규), `mobile/src/main/kotlin/app/wristblackbox/mobile/ui/MainActivity.kt` (재생 모달/카드).
+- **검증 기준:** 동일 클립 재열기 시 캐시 즉시 적중, `체크핀` 마커 위치 정확도, 무음 스킵 ON/OFF 토글 후 원본 SHA-256 불변, 60분 클립에서 UI ANR 없음.
+
+---
+
+### 11.5 생체/PIN 앱 잠금 (폰 전용, 기본 OFF 선택 토글)
+- **설정 위치:** `설정·Pro` 탭 내 **`앱 잠금`** 스위치 (기본값 `false`).
+- **인증 방식:** AndroidX `BiometricPrompt` + `BIOMETRIC_STRONG | DEVICE_CREDENTIAL` (생체 인증 실패/미등록 시 기기 PIN/패턴/비밀번호 자동 폴백 — **앱 내 비밀번호 저장 없음, 분실/초기화 리스크 0**).
+- **인증 요구 시점:**
+  1. 앱 진입 시 (Cold Start 또는 백그라운드 복귀 후 유예 시간 **5초** 초과 시).
+  2. `앱 잠금` 스위치를 **ON 또는 OFF로 전환할 때** (무단 해제 방지).
+- **녹음 보호 원칙:** 진행 중인 워치 녹음, 폰 보조/백업 녹음, `BATTERY_HANDOFF`, 알림 액션은 앱 잠금 상태와 무관하게 **절대 차단·중단하지 않는다**.
+- **예외 처리(Fallback):** 기기 잠금 화면 자체가 미설정된 경우(`BIOMETRIC_ERROR_NONE_ENROLLED`) 한국어 안내(`"기기 보안 잠금(지문/PIN)을 먼저 설정해 주세요"`)를 표시하고 스위치를 `OFF`로 유지.
+
+```mermaid
+flowchart TD
+    A["앱 진입 (Cold Start / BG > 5초)"] --> B{"appLockEnabled?"}
+    B -- "아니오" --> Z["메인 화면 즉시 표시"]
+    B -- "예" --> C["잠금 오버레이 표시 + BiometricPrompt 호출"]
+    C -- "성공" --> Z
+    C -- "실패/취소" --> D["잠금 오버레이 유지 (재시도 버튼)"]
+    E["설정·Pro: 앱 잠금 스위치 토글 (ON↔OFF)"] --> F{"기기 보안 잠금 등록됨?"}
+    F -- "아니오" --> G["안내: 기기 보안 잠금(지문/PIN)을 먼저 설정해 주세요 (OFF 유지)"]
+    F -- "예" --> H["BiometricPrompt 인증"]
+    H -- "성공" --> I["설정 값 반영"]
+    H -- "취소/실패" --> J["기존 상태 유지"]
+```
+
+```kotlin
+// 의사코드 (BiometricPrompt 설정)
+val promptInfo = BiometricPrompt.PromptInfo.Builder()
+    .setTitle("리스트 블랙박스 잠금 해제")
+    .setSubtitle("생체 인증 또는 기기 PIN을 입력해 주세요")
+    .setAllowedAuthenticators(
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or
+        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    )
+    .build()
+```
+
+- **대상 파일:** `mobile/src/main/kotlin/app/wristblackbox/mobile/security/AppLockManager.kt` (신규), `mobile/src/main/kotlin/app/wristblackbox/mobile/ui/MainActivity.kt`, `mobile/build.gradle.kts` (`androidx.biometric`).
+- **검증 기준:** 기본값 `OFF`, ON/OFF 전환 시 인증 필수, 백그라운드 5초 초과 복귀 시 잠금 작동, 잠금 중에도 녹음/인계 서비스 정상 유지, 미등록 기기 안내 표시 후 `OFF` 유지.
