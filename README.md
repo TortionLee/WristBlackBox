@@ -2,8 +2,8 @@
 
 Wear OS 워치를 1차 블랙박스(주녹음 기기)로 두고, 배터리 부족·통화·외부 앱 충돌 상황에서도 스마트폰과 안전하게 인계·보존하는 로컬 우선(Local-First) 오디오 기록 앱입니다.
 
-- **현재 버전:** `v1.7.4` (`versionCode = 174`, `fd766fe`)
-- **Android Cloud CI #30:** [PASSED (`52344722558`)](https://github.com/TortionLee/WristBlackBox/actions/runs/52344722558)
+- **현재 버전:** `v1.8.2` (Mobile `versionCode = 1010802` / Wear OS `versionCode = 2010802`)
+- **직전 Green 기준선:** `a5b0b0e` (`v1.8.1`) · **Android Cloud CI #36:** [PASSED (`52492714358`)](https://github.com/TortionLee/WristBlackBox/actions/runs/52492714358) *(unsigned R8 검사만 수행, signed AAB SKIPPED)*
 - **개인정보처리방침 (GitHub Pages):** `docs/privacy-policy.html`
 
 ## 정본 문서 (4 Canonical Docs)
@@ -38,8 +38,8 @@ Wear OS 워치를 1차 블랙박스(주녹음 기기)로 두고, 배터리 부�
 
 ## 릴리스 태그 예시 (PowerShell)
 ```powershell
-git tag -a v1.7.4 -m "Release v1.7.4: watch UI polish, settings top scrim, and checkpin naming"
-git push origin v1.7.4
+git tag -a v1.8.2 -m "Release v1.8.2: pre-launch alignment, versionCode split, targetSdk 36, checkpin markers"
+git push origin v1.8.2
 ```
 
 ## ADB 빠른 점검 (PowerShell)

@@ -3,7 +3,19 @@
 모든 버전 이력은 실제 Git 커밋과 GitHub Actions `Android Cloud CI` 실행 결과를 기준으로 기록한다.  
 실기기 검증 여부는 별도 표기한다.
 
-## [v1.8.1] — 2026-12-29 *(CI #35 실패 핫픽스 포함 · CI #36 및 실기기 검증 대기)*
+## [v1.8.2] — 2026-12-31 *(상용화 인계 P0/P1 정합화 · CI #37 및 실기기 검증 대기)*
+- **기준:** `a5b0b0e5546499d35b0bd367bcd7779f6f9e1352` (**CI #36 SUCCESS** — unsigned R8만 실행, signed AAB는 SKIPPED, `lint.abortOnError=false`).
+- **Docs-first 정본 갱신:** `docs/MASTER_PLAN.md`, `docs/PROJECT_STATE.md`, `CHANGELOG.md`, `README.md`에 2026-12-31 인계 P0/P1 게이트 및 2027-01-16 테스트 종료 후보 반영.
+- **`versionCode` 폼팩터 분리:** 동일 `applicationId=app.wristblackbox` 유지, `:mobile` **`1010802`** / `:wear` **`2010802`** (`versionName = "1.8.2"` 동기화).
+- **모바일 SDK 36 상향 & CI 정합화:** `:mobile` `compileSdk/targetSdk = 36` (`:wear` `35` 유지), `.github/workflows/android-ci.yml`에 Android SDK `35` & `36` 설치 반영.
+- **체크핀 마커 실연동:** `MainActivity.kt` `ImportedClipsTab` → `WaveformScrubBar`에 `snapshot?.bookmarks` 기반 `markerFractions` 실연동(duration 0 / 빈 리스트 방어).
+- **가격 주석 & 개인정보처리방침 정합화:**
+  - `BillingRepository.kt` `₩9,900` 구버전 주석 → `₩5,900 Base Pass 가설(Play 콘솔 승인 후 확정)`.
+  - `docs/privacy-policy.html` `v1.8.2` 갱신: Data Layer `ChannelClient` Google 클라우드 경유 가능성, SHA-256 무결성 대조용 한정(법적 증거력 보장 아님), 상시 무중단 보장 아님 명시(이메일 플레이스홀더 유지).
+- **검증 스크립트:** `scripts/verify_project_integrity.py`를 `v1.8.2` 분리 `versionCode`, `targetSdk 36`, CI SDK 36, `privacy-policy.html`, `markerFractions` 기준에 맞게 갱신.
+- **보류 유지:** 릴리스 서명 키스토어(`WBB_KEYSTORE_*`), 공개 지원 이메일/판매자 신원, Play 콘솔 실결제/최종 가격, 광고·AI Pack·클라우드 자동 업로드.
+
+## [v1.8.1] — 2026-12-29 *(CI #36 SUCCESS · `a5b0b0e`)*
 - **핫픽스:** `ImportedClipsTab`에 `LocalContext` import 및 `val context = LocalContext.current` 추가 (`1dffaa8` CI #35 Issue #7 컴파일 에러 수정).
 - **변경:**
   - **API 26–29 `BiometricManager` 안전 분기:** `SDK_INT >= Build.VERSION_CODES.R` 분기 및 구버전 폴백(`"이 기기에서는 앱 잠금을 지원하지 않아요"`) 추가.

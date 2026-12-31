@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Google Play Billing Library 9.0.0 implementation for the one-time Pro Unlock (₩9,900).
+ * Google Play Billing Library 9.0.0 implementation for the one-time Pro Unlock (₩5,900 Base Pass 가설; Play 콘솔 승인 후 확정).
  * - Explicitly enables one-time pending purchases per Billing Library 8+/9+ requirements.
  * - Handles PurchaseState.PENDING, unfetchedProductList, and bounded SERVICE_DISCONNECTED retry.
  * - Zero backend server required; entitlement is cached locally and verified via Play Store restore.

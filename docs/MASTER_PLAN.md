@@ -1,7 +1,7 @@
 # Wrist BlackBox (리스트 블랙박스) — MASTER PLAN
 
 > 단일 정본(Single Source of Truth) 마스터 설계·운영 문서.  
-> 기준 버전: **`v1.7.4`** (`versionCode = 174`, `fd766fe`, **CI #30 Green**) · 최종 갱신: 2026-12-29
+> 기준 버전: **`v1.8.2`** (Mobile `versionCode = 1010802` / Wear OS `versionCode = 2010802`, base `a5b0b0e` **CI #36 Green**) · 최종 갱신: 2026-12-31
 
 ## 1. 제품 목표 및 핵심 가치
 - **한 줄 정의:** Wear OS 워치를 1차 블랙박스(주녹음 기기)로 삼고, 배터리 부족·통화·외부 앱 충돌 상황에서도 스마트폰과 안전하게 인계·보존하는 로컬 우선(Local-First) 오디오 기록기.
@@ -13,9 +13,9 @@
 ## 2. 3단계 수익화 전략 (단위 경제성 반영)
 | 구분 | 가격 (안) | 포함 기능 | 원가 구조 |
 | :--- | :--- | :--- | :--- |
-| **무료 (Free)** | ₩0 | 워치 단독 녹음, 스마트 이벤트, 착용 감지, **최대 30분 구간 내보내기**(v1.7.2 상향), 체크핀, 보호, 폰 하단 가벼운 배너 광고(추후) | 서버비 ₩0 (광고 보전) |
-| **기본 패스 (Base Pass)** | **일회성 ₩5,900** (얼리버드) *또는* **연 ₩4,900** | 광고 제거, 무제한 길이 내보내기, 멀티 파트 이벤트 일괄 가져오기, Google 드라이브/로컬 자동 백업(SAF) | 서버비 ₩0 |
-| **AI 팩 (AI Pack)** | **월 ₩4,900 ~ ₩5,900** *(사용량 한도 필수)* | 음성→텍스트(STT), 핵심 요약, 다국어 번역, 문자/이메일 원터치 전송(`ACTION_SEND`) | 변동비(LLM/STT API) — 초저가 단독 구독 금지 |
+| **무료 (Free)** | ₩0 | 워치 단독 녹음, 스마트 이벤트, 착용 감지, **최대 30분 구간 내보내기**(v1.7.2 상향), 체크핀, 보호 *(1차 출시 광고 미포함)* | 서버비 ₩0 |
+| **기본 패스 (Base Pass)** | **일회성 ₩5,900 가설** *(Play 콘솔 승인 후 확정)* | 무제한 길이 내보내기, 멀티 파트 이벤트 일괄 가져오기, 로컬 폴더 백업(SAF) *(자동 클라우드 업로드 1차 출시 제외)* | 서버비 ₩0 |
+| **AI 팩 (AI Pack)** | **월 ₩4,900 ~ ₩5,900 (추후 별도 검증)** *(사용량 한도 필수)* | *(1차 출시 제외)* 추후 음성→텍스트(STT), 핵심 요약, 다국어 번역, 원터치 전송 | 변동비(LLM/STT API) — 쿼터 검증 후 도입 |
 
 ## 3. 워치 주도형(Watch-Master) 아키텍처 & 4대 핵심 흐름
 
@@ -339,3 +339,34 @@ val promptInfo = BiometricPrompt.PromptInfo.Builder()
 - **API 26–29 `BiometricManager` 안전 분기:** `Build.VERSION.SDK_INT >= Build.VERSION_CODES.R`에서만 `BIOMETRIC_STRONG | DEVICE_CREDENTIAL`을 사용하고, API 26–29에서는 `BIOMETRIC_WEAK` / `setDeviceCredentialAllowed(true)` 및 `runCatching` 폴백(`"이 기기에서는 앱 잠금을 지원하지 않아요"`)으로 크래시를 원천 차단.
 - **즉시 워치 표면 갱신(`requestWearSurfaceUpdates`):** `RecordingService` 녹음 시작/중지/착용 대기 전환 시 `TileService.getUpdater().requestUpdate(...)`와 `ComplicationDataSourceUpdateRequester.requestUpdateAll()`을 `runCatching`으로 즉시 호출.
 - **스트리밍 96 버킷 `WaveformExtractor` & 무음 스킵 재생:** `Dispatchers.IO`에서 `MediaExtractor` + `MediaCodec` PCM을 **96개 `FloatArray` 버킷(`0f..1f`)** 으로 직접 집계(전체 PCM 버퍼링 금지), `cacheDir/waveforms/` 사이드카 캐시, `체크핀` 마커 오버레이, `무음 스킵 재생`(`< 0.08f`, `>= 1_500ms`, `seekTo(ms, SEEK_CLOSEST_SYNC)`, `lastSkippedRangeEndMs` 가드, 원본 `.m4a`/SHA-256 불변).
+
+## 12. 상용화 검토 인계 반영 (`v1.8.2` · 2026-12-31 `SubBiz_WristBlackBox_Gemini_Handoff.md`)
+> 기준 커밋: `a5b0b0e5546499d35b0bd367bcd7779f6f9e1352` (**Android Cloud CI #36 SUCCESS**).  
+> 오너 결정이 필요한 항목(키스토어·개인정보/공개 연락처·실결제/최종 가격·광고·AI Pack·클라우드 자동 업로드)은 임의 적용하지 않고 보류한다.
+
+### 12.1 폼팩터별 `versionCode` 분리 체계 (동일 `applicationId = "app.wristblackbox"`)
+| 모듈 | 대역 규칙 | `v1.8.2` `versionCode` | `compileSdk` / `targetSdk` | 비고 |
+| :--- | :--- | ---: | :--- | :--- |
+| **`:mobile`** | `1_000_000 + major*10_000 + minor*100 + patch` | **`1010802`** | `36` / `36` | 기존 `181` 초과, Android 16 타깃 상향 |
+| **`:wear`** | `2_000_000 + major*10_000 + minor*100 + patch` | **`2010802`** | `35` / `35` | Wear OS 35 유지, 충돌 없는 별도 대역 |
+
+- 동일 패키지(`app.wristblackbox`) 및 동일 서명 아이덴티티를 유지하며, Play 콘솔 내 기존 `181` 업로드 여부를 출시 전 확인한다.
+
+### 12.2 P0 / P1 출시 게이트 및 Acceptance Gate
+| 우선순위 | 게이트 항목 | 확인된 사실 / 현재 상태 | Acceptance Gate (통과 기준) | 담당 |
+| :--- | :--- | :--- | :--- | :--- |
+| **P0** | Android 16 (`targetSdk 36`) 회귀 | `:mobile` 36 상향 & CI SDK 35+36 반영(`v1.8.2`). `:wear` 35 유지 | Android 16 환경 마이크 FGS·생명주기·화면 표시 회귀 PASS (AGP 8.7.3 경고 여부 CI 확인) | 개발/QA |
+| **P0** | `versionCode` 충돌 방지 분리 | `:mobile` `1010802` / `:wear` `2010802` 분리 완료 | Play 콘솔 과거 업로드 이력 확인 및 양 모듈 단조 증가 업로드 PASS | 개발/오너 |
+| **P0** | Data Layer 경로 고지 정합화 | `privacy-policy.html`에 Bluetooth 외 Google 클라우드 경로 경유 가능성 명시 | 인앱 고지 · 개인정보처리방침 · Play Data safety 선언 일치 (자체 백엔드 없음 ≠ 클라우드 경유 없음) | 개발/오너 |
+| **P0** | CI vs 릴리스 AAB / Lint / 16KB 페이지 | CI #36은 **unsigned R8 검사만 수행**, signed AAB/artifact는 SKIPPED. `lint.abortOnError=false` | 릴리스 키 등록 후 signed AAB 실물 `bundletool`/Play pre-launch 검증, 64-bit/16KB 페이지 호환 확인(native 라이브러리 부재 시 사실 기록), Lint 오류·경고 별도 점검 | 개발/오너 |
+| **P0** | 녹음 신뢰성 최우선 실기기 검증 | CI/mock과 실기기 관찰 분리 추적 중 | 10.9MB 전송, Samsung `ACTION_RESUME`, 17초+ 마이크 점유/복귀, 배터리 인계, Watch8 외 Wear 실기기, 8~12시간 지속, 저장공간 부족, 재부팅/OS 종료, 연결 끊김, 원본 유실/중복/오전송, 누락 구간 표시 PASS | QA/오너 |
+| **P0** | 법적/고지 한계 준수 | `privacy-policy.html` 반영 완료 | 상시 무중단 보장 금지, SHA-256은 무결성 대조용(법적 증거력 보장 아님), 사용자 참여·동의 기반 합법적 기록만 지원 | 개발/오너 |
+| **P1** | 공개 지원 이메일 · 판매자 신원 | 플레이스홀더 유지(개인 Gmail 미노출) | 오너 결정: 공개 지원 이메일, 판매자 신원/공개 주소/한국 추가 연락처, 사업자·세무·겸업 확인 | 오너 |
+| **P1** | Billing 9.0.0 실결제 · 수익성 | `BillingRepository.kt` 주석 `₩5,900 Base Pass 가설` 정합화 | Play 테스트(성공/보류/취소/환불·회수/재설치 복원/오프라인·재연결/실제 가격 표시) & 수수료·지원비·환불 포함 수익성 승인 | 개발/오너 |
+| **P1** | 1차 출시 범위 동결 | 광고·AI Pack·클라우드 자동 업로드 미포함 | 1차 출시는 녹음·보존·선택 추출 안정화 집중 (AI Pack 쿼터는 추후 별도 검증) | 오너 |
+| **P1** | 비공개 테스트 및 일정 | 계정 유형/생성일 미확인 | 신규 개인 개발자 계정 해당 시 12명 이상 연속 14일 비공개 테스트 완료 → **2027-01-16은 테스트 종료 후보**(출시 확정 아님, 1월 하순 심사/실기기 합격 후 검토) | 오너 |
+
+### 12.3 `v1.8.2` 반영 항목 (코드·문서 정합화)
+- **정본 문서 선행 갱신:** `docs/MASTER_PLAN.md`, `docs/PROJECT_STATE.md`, `CHANGELOG.md`, `README.md`.
+- **체크핀 마커 실연동:** `MainActivity.kt` `ImportedClipsTab`에 `snapshot?.bookmarks`를 전달해 `WaveformScrubBar`의 `markerFractions`를 실제 클립 범위 내 `체크핀` 비율로 계산(duration 0/빈 리스트 방어 포함).
+- **문구/주석 정합화:** `BillingRepository.kt` 구버전 `₩9,900` → `₩5,900 Base Pass 가설`, `docs/privacy-policy.html` `v1.8.2`·Data Layer 클라우드 경유·SHA-256 무결성 한정·무중단 비보장 반영(이메일 플레이스홀더 유지).

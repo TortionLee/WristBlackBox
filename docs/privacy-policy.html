@@ -56,7 +56,7 @@
         <img src="play_store_icon_512.png" alt="Wrist BlackBox icon" onerror="this.style.display='none'" />
         <div>
           <h1>Wrist BlackBox</h1>
-          <p id="subtitle">개인정보 처리방침 및 이용약관 · 시행일 2026-12-25</p>
+          <p id="subtitle">개인정보 처리방침 및 이용약관 · 시행일 2026-12-31</p>
         </div>
       </div>
       <div class="toggle">
@@ -68,39 +68,41 @@
     <main id="lang-ko">
       <section class="card">
         <h2>1. 개인정보 처리방침</h2>
-        <p><strong>Wrist BlackBox(리스트 블랙박스)</strong>는 외부 클라우드 서버를 운영하지 않는 <strong>100% 로컬 우선(Local-First)</strong> 애플리케이션입니다. 개발자는 사용자의 음성 파일, 위치, 연락처, 계정 정보 또는 이용 로그를 수집·전송·저장·판매하지 않습니다.</p>
+        <p><strong>Wrist BlackBox(리스트 블랙박스)</strong>는 개발자가 운영하는 별도의 백엔드 서버가 없는 <strong>로컬 우선(Local-First)</strong> 애플리케이션입니다. 개발자는 사용자의 음성 파일, 위치, 연락처, 계정 정보 또는 이용 로그를 자체 서버에 수집·저장·판매하지 않습니다.</p>
 
-        <h3>저장 위치 및 기기 간 통신</h3>
+        <h3>저장 위치 및 기기 간 통신 (Wear OS Data Layer 경로 안내)</h3>
         <ul>
           <li><strong>음성 녹음 파일</strong>: 사용자가 워치에서 직접 녹음을 시작한 경우에만 워치 내부 앱 전용 저장소에 순환 버퍼(1일·3일·7일)로 저장됩니다.</li>
-          <li><strong>메타데이터</strong>: 녹음 시각, 용량, 북마크, 중단(누락) 사유, SHA-256 체크섬은 Wear OS Data Layer를 통해 사용자의 페어링된 스마트폰으로만 직접 전달됩니다.</li>
-          <li><strong>선택 구간 전송</strong>: 사용자가 명시적으로 요청한 구간의 원음만 스마트폰으로 복사되며, 검증 완료(ACK) 전까지 워치 원본을 삭제하지 않습니다.</li>
+          <li><strong>메타데이터 및 전송 경로</strong>: 녹음 시각, 용량, 체크핀(북마크), 중단(누락) 사유, SHA-256 체크섬과 사용자가 명시적으로 요청한 선택 구간 오디오는 Google Play Services의 Wear OS Data Layer(<code>ChannelClient</code> 포함)를 통해 페어링된 스마트폰으로 전달됩니다. <strong>자체 서버는 없으나, 기기 연결 상태(Bluetooth 직접 연결 불가 등)에 따라 Google 클라우드 릴레이 경로를 경유할 수 있습니다.</strong></li>
+          <li><strong>선택 구간 전송 및 원본 보존</strong>: 사용자가 명시적으로 요청한 구간의 원음만 스마트폰으로 복사되며, 송수신 크기·SHA-256 해시 대조 및 확인(ACK) 완료 전까지 워치 원본을 삭제하지 않습니다.</li>
+          <li><strong>선택적 폴더 백업(SAF)</strong>: 사용자가 Android Storage Access Framework(SAF)를 통해 직접 폴더를 선택한 경우에만 해당 위치로 파일이 복사됩니다. 자동 클라우드 업로드는 지원하지 않습니다.</li>
         </ul>
 
         <h3>앱 권한 사용 목적</h3>
         <ul>
           <li><code>RECORD_AUDIO</code> (워치 전용): 사용자가 요청한 단독 음성 녹음 수행</li>
           <li><code>FOREGROUND_SERVICE_MICROPHONE</code>: 화면이 꺼져도 안정적인 녹음 유지 및 상시 알림 제공</li>
-          <li><code>POST_NOTIFICATIONS</code>: 녹음 상태, 즉시 중지 및 북마크 알림 표시</li>
-          <li><code>WAKE_LOCK</code>: 장시간 녹음 중 절전으로 인한 누락 방지 (최대 12시간 제한)</li>
+          <li><code>POST_NOTIFICATIONS</code>: 녹음 상태, 즉시 중지 및 체크핀 알림 표시</li>
+          <li><code>WAKE_LOCK</code>: 장시간 녹음·전송 중 절전으로 인한 누락 방지 (최대 12시간 제한)</li>
           <li><code>BODY_SENSORS</code> (워치 전용·선택): &lsquo;착용 시에만 자동 녹음&rsquo; 사용 시 손목 착용/탈착 감지용으로만 로컬에서 사용되며 외부로 전송되지 않습니다.</li>
-          <li><code>RECORD_AUDIO</code> (스마트폰·선택): 사용자가 &lsquo;폰 단독 녹음&rsquo; 또는 &lsquo;이중 백업/배터리 부족 자동 인계&rsquo; 기능을 직접 실행할 때에만 요청되며, 녹음 파일은 외부 서버로 전송되지 않고 기기 내에만 저장됩니다.</li>
+          <li><code>RECORD_AUDIO</code> (스마트폰·선택): 사용자가 &lsquo;폰 단독 녹음&rsquo; 또는 &lsquo;이중 백업/배터리 부족 자동 인계&rsquo; 기능을 직접 실행할 때에만 요청되며, 녹음 파일은 개발자 서버로 전송되지 않고 기기 내에만 저장됩니다.</li>
         </ul>
 
         <h3>보관 기간·파기 및 결제</h3>
         <ul>
-          <li>워치 파일은 설정된 기간 또는 저장 공간 상한 도달 시 고정되지 않은 가장 오래된 파일부터 자동 삭제되며, 앱 삭제 시 모든 로컬 데이터가 즉시 파기됩니다.</li>
-          <li>Pro 일회성 결제는 Google Play Billing을 통해서만 처리되며 개발자는 결제 민감 정보를 보유하지 않습니다.</li>
-          <li>광고 SDK 및 외부 분석 SDK는 포함되어 있지 않습니다.</li>
+          <li>워치 파일은 설정된 기간 또는 저장 공간 상한 도달 시 고정·보호되지 않은 가장 오래된 파일부터 자동 삭제되며, 앱 삭제 시 모든 로컬 데이터가 즉시 파기됩니다.</li>
+          <li>일회성 결제(<code>wrist_blackbox_pro_unlock</code>)는 Google Play Billing을 통해서만 처리되며 개발자는 결제 민감 정보를 보유하지 않습니다.</li>
+          <li>광고 SDK 및 외부 분석 SDK는 현재 포함되어 있지 않습니다.</li>
         </ul>
       </section>
 
       <section class="card">
         <h2>2. 이용약관 핵심 요약</h2>
         <ul>
-          <li><strong>합법적 사용 의무</strong>: 사용자는 대한민국 통신비밀보호법 제14조 등 거주 지역의 녹음 관련 법령을 반드시 준수해야 합니다.</li>
-          <li><strong>기기/OS 제약 고지</strong>: 배터리 방전, OS 강제 종료, 통화 중단 등에 따른 녹음 누락에 대해 100% 무중단 녹음이나 법적 증거력을 보증하지 않습니다.</li>
-          <li><strong>환불</strong>: 일회성 결제(Pro)의 환불은 Google Play 환불 정책 및 관련 법령을 따릅니다.</li>
+          <li><strong>합법적 사용 의무</strong>: 사용자는 본인이 참여·동의하는 합법적 기록만 지원 대상이며, 대한민국 통신비밀보호법 제14조 등 거주 지역의 녹음 관련 법령을 반드시 준수해야 합니다.</li>
+          <li><strong>상시 무중단 보장 아님</strong>: 배터리 방전, OS 강제 종료, 통화·다른 앱의 마이크 점유 중단, 연결 끊김 등에 따른 누락 가능성이 있으며, <strong>상시 무중단 녹음을 보장하지 않습니다.</strong></li>
+          <li><strong>SHA-256 무결성 대조 안내</strong>: 앱이 생성·표시하는 SHA-256 해시는 전송·보관 파일의 변경 여부를 확인하는 <strong>무결성 대조용</strong>이며, <strong>법적 증거력을 보장하지 않습니다.</strong></li>
+          <li><strong>환불</strong>: 일회성 인앱 결제의 환불은 Google Play 환불 정책 및 관련 법령을 따릅니다.</li>
         </ul>
       </section>
     </main>
@@ -108,45 +110,47 @@
     <main id="lang-en" class="hidden">
       <section class="card">
         <h2>1. Privacy Policy</h2>
-        <p><strong>Wrist BlackBox</strong> is a <strong>100% local-first</strong> Wear OS and Android companion app with <strong>no cloud backend servers</strong>. The developer does not collect, transmit, store, or sell your audio recordings, location, contacts, account credentials, or usage analytics.</p>
+        <p><strong>Wrist BlackBox</strong> is a <strong>local-first</strong> Wear OS and Android companion app with <strong>no developer-operated backend servers</strong>. The developer does not collect, store, or sell your audio recordings, location, contacts, account credentials, or usage analytics on developer servers.</p>
 
-        <h3>Storage &amp; Device-to-Device Transfer</h3>
+        <h3>Storage &amp; Device-to-Device Transfer (Wear OS Data Layer)</h3>
         <ul>
           <li><strong>Audio files</strong> are recorded only when explicitly started by you and remain inside private on-watch circular storage (1, 3, or 7 days).</li>
-          <li><strong>Metadata only</strong> (timestamps, file sizes, bookmarks, gap reasons, SHA-256 checksums) is synced to your paired phone over Wear OS Data Layer.</li>
-          <li><strong>Selective export</strong> transfers only the time range you request. Source files on the watch remain protected until verified ACK succeeds.</li>
+          <li><strong>Metadata &amp; transport path</strong>: Timestamps, file sizes, checkpins (bookmarks), gap reasons, SHA-256 checksums, and audio clips you explicitly request are transferred to your paired phone via Google Play Services Wear OS Data Layer (including <code>ChannelClient</code>). <strong>While there is no developer backend, Data Layer traffic may route through Bluetooth or Google&rsquo;s cloud relay depending on connectivity.</strong></li>
+          <li><strong>Selective export &amp; source preservation</strong>: Only the time range you request is copied to your phone. Source files on the watch remain protected until size and SHA-256 verification ACK succeeds.</li>
+          <li><strong>Optional folder export (SAF)</strong>: Files are copied to another location only when you explicitly choose a folder via Android Storage Access Framework. Automatic cloud upload is not included.</li>
         </ul>
 
         <h3>Permissions</h3>
         <ul>
           <li><code>RECORD_AUDIO</code> (Watch only): User-initiated standalone audio recording.</li>
           <li><code>FOREGROUND_SERVICE_MICROPHONE</code>: Maintains active recording transparently with an ongoing Stop notification.</li>
-          <li><code>POST_NOTIFICATIONS</code>: Displays recording status, Stop, and Bookmark actions.</li>
-          <li><code>WAKE_LOCK</code>: Prevents CPU sleep gaps during long recordings (12h safety cap).</li>
+          <li><code>POST_NOTIFICATIONS</code>: Displays recording status, Stop, and Checkpin actions.</li>
+          <li><code>WAKE_LOCK</code>: Prevents CPU sleep gaps during long recordings and exports (12h safety cap).</li>
           <li><code>BODY_SENSORS</code> (Watch only, optional): Used locally to detect wrist on/off-body state for auto-pause/resume when enabled. Never transmitted off-device.</li>
-          <li><code>RECORD_AUDIO</code> (Phone, optional): Requested only when you explicitly start phone standalone recording or enable dual-backup / low-battery handoff. Audio stays strictly on-device and is never uploaded to any server.</li>
+          <li><code>RECORD_AUDIO</code> (Phone, optional): Requested only when you explicitly start phone standalone recording or enable dual-backup / low-battery handoff. Audio stays strictly on-device and is never uploaded to developer servers.</li>
         </ul>
 
         <h3>Retention, Deletion &amp; Billing</h3>
         <ul>
-          <li>Unpinned recordings rotate out automatically by retention window or storage cap. Uninstalling permanently deletes all local app data.</li>
-          <li>One-time Pro unlock (<code>wrist_blackbox_pro_unlock</code>) is processed solely via Google Play Billing.</li>
-          <li>Zero ads and zero third-party analytics SDKs.</li>
+          <li>Unpinned/unprotected recordings rotate out automatically by retention window or storage cap. Uninstalling permanently deletes all local app data.</li>
+          <li>One-time unlock (<code>wrist_blackbox_pro_unlock</code>) is processed solely via Google Play Billing.</li>
+          <li>No advertising SDKs and no third-party analytics SDKs are included in this release.</li>
         </ul>
       </section>
 
       <section class="card">
         <h2>2. Terms of Service Summary</h2>
         <ul>
-          <li>You are solely responsible for complying with local recording consent laws in your jurisdiction.</li>
-          <li>The developer does not guarantee uninterrupted recording during battery depletion, OS termination, or phone calls.</li>
-          <li>Refunds for one-time in-app purchases follow Google Play refund policies.</li>
+          <li><strong>Lawful use</strong>: Only lawful recording with applicable participant consent is supported. You are solely responsible for complying with local recording consent laws in your jurisdiction.</li>
+          <li><strong>No uninterrupted recording guarantee</strong>: Recording gaps may occur due to battery depletion, OS termination, phone calls, other apps occupying the microphone, or disconnections. <strong>Continuous, uninterrupted recording is not guaranteed.</strong></li>
+          <li><strong>SHA-256 disclaimer</strong>: SHA-256 hashes are provided strictly for <strong>integrity verification and comparison</strong> and <strong>do not guarantee legal admissibility or evidentiary value</strong>.</li>
+          <li><strong>Refunds</strong>: Refunds for one-time in-app purchases follow Google Play refund policies and applicable law.</li>
         </ul>
       </section>
     </main>
 
     <footer>
-      Contact: <span id="contact">[출시 전 개발자 이메일 입력 / Developer support email]</span> · Wrist BlackBox v1.7.0
+      Contact: <span id="contact">[출시 전 개발자 이메일 입력 / Developer support email]</span> · Wrist BlackBox v1.8.2
     </footer>
   </div>
 
@@ -158,8 +162,8 @@
       document.getElementById('btn-ko').classList.toggle('active', ko);
       document.getElementById('btn-en').classList.toggle('active', !ko);
       document.getElementById('subtitle').textContent = ko
-        ? '개인정보 처리방침 및 이용약관 · 시행일 2026-12-25'
-        : 'Privacy Policy & Terms of Service · Effective Dec 25, 2026';
+        ? '개인정보 처리방침 및 이용약관 · 시행일 2026-12-31'
+        : 'Privacy Policy & Terms of Service · Effective Dec 31, 2026';
       document.documentElement.lang = lang;
     }
   </script>

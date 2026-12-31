@@ -217,7 +217,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.8.1 (code 181)", 'versionName = "1.8.1"' in wear_gradle and 'versionName = "1.8.1"' in mobile_gradle and "versionCode = 181" in wear_gradle and "versionCode = 181" in mobile_gradle)
+check("Version bumped to 1.8.2 (split codes: mobile 1010802 / wear 2010802)", 'versionName = "1.8.2"' in wear_gradle and 'versionName = "1.8.2"' in mobile_gradle and "versionCode = 1010802" in mobile_gradle and "versionCode = 2010802" in wear_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -305,7 +305,7 @@ check("v1.7.0: PhoneRecordingService.kt exists", phone_rec_path.is_file())
 local_store_kt = (ROOT / "mobile/src/main/kotlin/app/wristblackbox/mobile/data/LocalClipStore.kt").read_text(encoding="utf-8")
 check("v1.7.0: ImportedClip has backward-compat sourceDevice = WATCH", 'val sourceDevice: String = "WATCH"' in local_store_kt)
 check("v1.7.0: LocalClipStore has buildIntegrityShareIntent", "fun buildIntegrityShareIntent(" in local_store_kt)
-check("v1.7.0: Privacy HTML updated to v1.7.0", "Wrist BlackBox v1.7.0" in html)
+check("v1.8.2: Privacy HTML updated to v1.8.2 with Data Layer & SHA-256 disclaimers", "Wrist BlackBox v1.8.2" in html and "v1.7.0" not in html and "ChannelClient" in html and "Google 클라우드 릴레이" in html and "무결성 대조용" in html and "법적 증거력을 보장하지 않습니다" in html and "상시 무중단 녹음을 보장하지 않습니다" in html)
 check("v1.7.0: MainActivity has scenario presets, time filters & integrity share", "상황별 원터치 프리셋" in main_act and "무결성 공유" in main_act and "폰 녹음 / 이중 백업" in main_act and "최신순" in main_act)
 
 # 23. v1.7.1 Watch Design & Settings guards
@@ -375,6 +375,14 @@ check("v1.8.1: AppLockManager guards API 26-29 with SDK_INT >= Build.VERSION_COD
 check("v1.8.1: WearSurfaceUpdater calls TileService.getUpdater requestUpdate", "requestUpdate(" in upd_kt and "requestUpdateAll()" in upd_kt and "requestWearSurfaceUpdates(" in rec_svc)
 check("v1.8.1: WaveformExtractor uses 96 buckets & MainActivity uses SEEK_CLOSEST_SYNC", "BUCKET_COUNT = 96" in wf_kt and "SEEK_CLOSEST_SYNC" in main_act and "lastSkippedRangeEndMs" in main_act)
 check("v1.8.1: MainActivity defines LocalContext.current for WaveformExtractor", "import androidx.compose.ui.platform.LocalContext" in main_act and "val context = LocalContext.current" in main_act)
+
+
+# 30. v1.8.2 Pre-Launch Alignment guards
+check("v1.8.2: Mobile compileSdk/targetSdk = 36, Wear stays 35", "compileSdk = 36" in mobile_gradle and "targetSdk = 36" in mobile_gradle and "compileSdk = 35" in wear_gradle and "targetSdk = 35" in wear_gradle)
+check("v1.8.2: CI installs Android SDK 35 & 36", "platforms;android-35" in ci_yaml and "platforms;android-36" in ci_yaml and "build-tools;36.0.0" in ci_yaml)
+check("v1.8.2: BillingRepository uses ₩5,900 Base Pass hypothesis (no ₩9,900)", "₩9,900" not in billing_kt and "₩5,900" in billing_kt)
+check("v1.8.2: MainActivity wires real 체크핀 bookmarks to WaveformScrubBar", "bookmarks = snapshot?.bookmarks.orEmpty()" in main_act and "clip.startEpochMs..clip.endEpochMs" in main_act and "markerFractions = markerFractions" in main_act)
+check("v1.8.2: Privacy HTML keeps placeholder email (no personal gmail)", "[출시 전 개발자 이메일 입력 / Developer support email]" in html and "@gmail.com" not in html)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

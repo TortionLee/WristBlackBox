@@ -7,14 +7,15 @@ plugins {
 
 android {
     namespace = "app.wristblackbox.mobile"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.wristblackbox"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 181
-        versionName = "1.8.1"
+        targetSdk = 36
+        // Form-factor separated versionCode: Mobile band 1_000_000 + MMmmPP (1.8.2 -> 1010802)
+        versionCode = 1010802
+        versionName = "1.8.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

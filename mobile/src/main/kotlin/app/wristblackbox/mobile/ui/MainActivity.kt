@@ -391,6 +391,7 @@ class MainActivity : FragmentActivity() {
                                 )
                                 1 -> ImportedClipsTab(
                                     clips = clips,
+                                    bookmarks = snapshot?.bookmarks.orEmpty(),
                                     resolveFile = { app.clipStore.resolveFile(it) },
                                     onShare = { clip ->
                                         startActivity(
@@ -1513,6 +1514,7 @@ private fun EmptyState(iconRes: Int, message: String) {
 @Composable
 private fun ImportedClipsTab(
     clips: List<ImportedClip>,
+    bookmarks: List<Bookmark> = emptyList(),
     resolveFile: (ImportedClip) -> File,
     onShare: (ImportedClip) -> Unit,
     onShareIntegrity: (ImportedClip) -> Unit,
@@ -1694,9 +1696,19 @@ private fun ImportedClipsTab(
                             val progress = (currentPositionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
                             val peaks = waveformPeaks
                             if (peaks != null && peaks.isNotEmpty()) {
-                                val markerFractions = remember(clip.requestId) {
-                                    // Bookmark ticks overlaid when clip range has saved 체크핀 timestamps
-                                    emptyList<Float>()
+                                val markerFractions = remember(clip.requestId, clip.startEpochMs, clip.endEpochMs, bookmarks) {
+                                    val clipDurationMs = clip.endEpochMs - clip.startEpochMs
+                                    if (clipDurationMs <= 0L || bookmarks.isEmpty()) {
+                                        emptyList()
+                                    } else {
+                                        bookmarks
+                                            .asSequence()
+                                            .filter { it.timestampEpochMs in clip.startEpochMs..clip.endEpochMs }
+                                            .map { ((it.timestampEpochMs - clip.startEpochMs).toFloat() / clipDurationMs.toFloat()).coerceIn(0f, 1f) }
+                                            .distinct()
+                                            .sorted()
+                                            .toList()
+                                    }
                                 }
                                 WaveformScrubBar(
                                     peaks = peaks,
