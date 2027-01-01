@@ -1,7 +1,7 @@
 # Wrist BlackBox (리스트 블랙박스) — MASTER PLAN
 
 > 단일 정본(Single Source of Truth) 마스터 설계·운영 문서.  
-> 기준 버전: **`v1.8.2`** (Mobile `versionCode = 1010802` / Wear OS `versionCode = 2010802`, base `a5b0b0e` **CI #36 Green**) · 최종 갱신: 2026-12-31
+> 기준 버전: **`v1.8.3`** (Mobile `versionCode = 1010803` / Wear OS `versionCode = 2010803`, base `d368a5d` **CI #37 Green**) · 최종 갱신: 2027-01-02
 
 ## 1. 제품 목표 및 핵심 가치
 - **한 줄 정의:** Wear OS 워치를 1차 블랙박스(주녹음 기기)로 삼고, 배터리 부족·통화·외부 앱 충돌 상황에서도 스마트폰과 안전하게 인계·보존하는 로컬 우선(Local-First) 오디오 기록기.
@@ -365,6 +365,12 @@ val promptInfo = BiometricPrompt.PromptInfo.Builder()
 | **P1** | Billing 9.0.0 실결제 · 수익성 | `BillingRepository.kt` 주석 `₩5,900 Base Pass 가설` 정합화 | Play 테스트(성공/보류/취소/환불·회수/재설치 복원/오프라인·재연결/실제 가격 표시) & 수수료·지원비·환불 포함 수익성 승인 | 개발/오너 |
 | **P1** | 1차 출시 범위 동결 | 광고·AI Pack·클라우드 자동 업로드 미포함 | 1차 출시는 녹음·보존·선택 추출 안정화 집중 (AI Pack 쿼터는 추후 별도 검증) | 오너 |
 | **P1** | 비공개 테스트 및 일정 | 계정 유형/생성일 미확인 | 신규 개인 개발자 계정 해당 시 12명 이상 연속 14일 비공개 테스트 완료 → **2027-01-16은 테스트 종료 후보**(출시 확정 아님, 1월 하순 심사/실기기 합격 후 검토) | 오너 |
+
+### 12.4 `v1.8.3` 권한 UX 수정 (실기기 리포트 반영)
+- **마이크 영구 거부 감지 + 설정 이동:** `phoneAudioLauncher` 거부 시 `!ActivityCompat.shouldShowRequestPermissionRationale(...)`이면 영구 거부/차단 상태로 판정해 `"마이크 권한이 차단되어 있습니다. 앱 설정에서 허용해 주세요."` `AlertDialog`와 `ACTION_APPLICATION_DETAILS_SETTINGS`(`설정으로 이동`) 버튼을 제공한다.
+- **중복 토스트 제거:** `onTogglePhoneRecording`의 선행 `"폰 단독/백업 녹음용 마이크 권한을 요청합니다."` 토스트를 제거해 시스템 팝업·거부 안내 토스트와 겹치지 않도록 정리한다.
+- **`POST_NOTIFICATIONS` 런타임 요청:** Android 13+(API 33+)에서 폰 녹음 시작 시 알림 권한이 없으면 함께 요청하며, 거부되어도 녹음 자체는 막지 않고 1회성 안내(`"알림 권한이 꺼져 있어 상단바 녹음 표시·중지 버튼이 보이지 않을 수 있습니다."`)만 표시한다.
+- **워치 미연결 안내:** `DUAL_BACKUP` + 워치 미연결 상태에서 수동 `폰 녹음 시작` 시 `"워치 미연결 상태라 폰 단독으로 녹음합니다."` 안내로 혼선을 줄인다.
 
 ### 12.3 `v1.8.2` 반영 항목 (코드·문서 정합화)
 - **정본 문서 선행 갱신:** `docs/MASTER_PLAN.md`, `docs/PROJECT_STATE.md`, `CHANGELOG.md`, `README.md`.

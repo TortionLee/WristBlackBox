@@ -217,7 +217,7 @@ check("EventDetector has 60s hangover & 60m split", "60_000L" in event_kt and "6
 check("AacPcmEncoder uses MediaCodec & MediaMuxer", "MediaCodec" in encoder_kt and "MediaMuxer" in encoder_kt)
 check("RecordingService preserves ic_stat_recording_dot", "ic_stat_recording_dot" in rec_svc)
 check("Wear ABI includes arm64-v8a & armeabi-v7a", '"arm64-v8a"' in wear_gradle and '"armeabi-v7a"' in wear_gradle)
-check("Version bumped to 1.8.2 (split codes: mobile 1010802 / wear 2010802)", 'versionName = "1.8.2"' in wear_gradle and 'versionName = "1.8.2"' in mobile_gradle and "versionCode = 1010802" in mobile_gradle and "versionCode = 2010802" in wear_gradle)
+check("Version bumped to 1.8.3 (split codes: mobile 1010803 / wear 2010803)", 'versionName = "1.8.3"' in wear_gradle and 'versionName = "1.8.3"' in mobile_gradle and "versionCode = 1010803" in mobile_gradle and "versionCode = 2010803" in wear_gradle)
 check("WristWearMonitor uses TYPE_LOW_LATENCY_OFFBODY_DETECT", "TYPE_LOW_LATENCY_OFFBODY_DETECT" in wrist_kt and "4_000L" in wrist_kt)
 check("Wear manifest declares BODY_SENSORS", "android.permission.BODY_SENSORS" in wear_manifest)
 check("Models has wristDetectEnabled & isOffWristWaiting", "wristDetectEnabled" in models_kt and "isOffWristWaiting" in models_kt)
@@ -383,6 +383,13 @@ check("v1.8.2: CI installs Android SDK 35 & 36", "platforms;android-35" in ci_ya
 check("v1.8.2: BillingRepository uses ₩5,900 Base Pass hypothesis (no ₩9,900)", "₩9,900" not in billing_kt and "₩5,900" in billing_kt)
 check("v1.8.2: MainActivity wires real 체크핀 bookmarks to WaveformScrubBar", "bookmarks = snapshot?.bookmarks.orEmpty()" in main_act and "clip.startEpochMs..clip.endEpochMs" in main_act and "markerFractions = markerFractions" in main_act)
 check("v1.8.2: Privacy HTML keeps placeholder email (no personal gmail)", "[출시 전 개발자 이메일 입력 / Developer support email]" in html and "@gmail.com" not in html)
+
+
+# 31. v1.8.3 Phone Mic Permission UX & POST_NOTIFICATIONS guards
+check("v1.8.3: Removed duplicate pre-launch mic permission toast", "폰 단독/백업 녹음용 마이크 권한을 요청합니다." not in main_act)
+check("v1.8.3: Permanent denial detection & ACTION_APPLICATION_DETAILS_SETTINGS dialog", "shouldShowRequestPermissionRationale" in main_act and "ACTION_APPLICATION_DETAILS_SETTINGS" in main_act and "마이크 권한이 차단되어 있습니다. 앱 설정에서 허용해 주세요." in main_act and "설정으로 이동" in main_act)
+check("v1.8.3: Runtime POST_NOTIFICATIONS request with one-time warning", "POST_NOTIFICATIONS" in main_act and "Build.VERSION_CODES.TIRAMISU" in main_act and "상단바 녹음 표시·중지 버튼이 보이지 않을 수 있습니다." in main_act)
+check("v1.8.3: Watch-offline DUAL_BACKUP guidance toast", "워치 미연결 상태라 폰 단독으로 녹음합니다." in main_act)
 
 # Check no raw English enum names leaked inside Kotlin UI string literals
 for ui_name, ui_text in [("WearMainActivity.kt", wear_ui), ("MainActivity.kt", main_act)]:

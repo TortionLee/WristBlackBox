@@ -1,11 +1,12 @@
 # Wrist BlackBox — PROJECT STATE
 
 > 현재 진행 상태, 검증 결과, 미해결 블로커 및 다음 재개 지점을 기록하는 정본 상태 문서.  
-> 최종 갱신: **2026-12-31**
+> 최종 갱신: **2027-01-02**
 
 ## 1. 현재 기준선
-- **버전:** **`v1.8.2`** 출시 전 정합화 패치 준비 완료 (`mobile`: `versionCode = 1010802`, `compileSdk/targetSdk = 36` / `wear`: `versionCode = 2010802`, `compileSdk/targetSdk = 35`, `versionName = "1.8.2"` — **CI #37 및 실기기 검증 대기**)
-- **직전 Green 기준선:** **`v1.8.1`** (`a5b0b0e5546499d35b0bd367bcd7779f6f9e1352`) · **Android Cloud CI #36 — SUCCESS** (`52492714358`, https://github.com/TortionLee/WristBlackBox/actions/runs/52492714358)
+- **버전:** **`v1.8.3`** 권한 UX 패치 준비 완료 (`mobile`: `versionCode = 1010803`, `compileSdk/targetSdk = 36` / `wear`: `versionCode = 2010803`, `compileSdk/targetSdk = 35`, `versionName = "1.8.3"` — **CI #38 및 실기기 검증 대기**)
+- **직전 Green 기준선:** **`v1.8.2`** (`d368a5ddc3ede37c4759ae6e8886b6aaa34a634b`) · **Android Cloud CI #37 — SUCCESS** (`52938851878`, `5m 57s`, `debug-apks` `27.99 MB`, `core-test-and-lint-reports` `75.4 KB`, https://github.com/TortionLee/WristBlackBox/actions/runs/52938851878)
+- **이전 Green 기준선:** **`v1.8.1`** (`a5b0b0e5546499d35b0bd367bcd7779f6f9e1352`) · **Android Cloud CI #36 — SUCCESS** (`52492714358`, https://github.com/TortionLee/WristBlackBox/actions/runs/52492714358)
   - *중요 구분:* CI #36은 **unsigned R8 검사(`assembleRelease`)만 수행**했으며, `Build signed Wear OS & Mobile release AABs` 및 `Upload signed release AABs`는 **SKIPPED** 되었다. `lint.abortOnError=false`이므로 CI 통과가 Lint 오류 부재를 의미하지 않는다.
   - `core-test-and-lint-reports` 아티팩트(`78,726 B`)는 업로드 완료 상태이나 GitHub 인증이 필요해 본 오프라인 패치 준비 환경에서는 개별 Lint XML 내용을 직접 열람하지 못했다(로컬/GitHub UI에서 별도 확인 필요).
 - **이전 기준선:**
@@ -52,5 +53,5 @@
 9. **[P1] 1차 출시 범위 동결** (광고·AI Pack·클라우드 자동 업로드 제외, 녹음·보존·선택 추출 안정화 집중)
 
 ## 5. 다음 재개 지점 (Exact Next Resume Point)
-1. `WristBlackBox_v1.8.2_PreLaunchAlignment.zip`을 로컬 저장소에 적용·커밋·푸시하고 **CI #37** 결과(`platforms;android-36`, AGP 8.7.3 경고/호환성, `core-test-and-lint-reports` Lint 경고/에러)를 확인한다.
+1. `WristBlackBox_v1.8.3_PermissionUX.zip`을 로컬 저장소에 적용·커밋·푸시하고 **CI #38** 결과를 확인한 뒤, 실기기에서 마이크 권한 영구 거부 다이얼로그(`설정으로 이동`), `POST_NOTIFICATIONS` 런타임 요청, 워치 미연결 `DUAL_BACKUP` 수동 녹음 안내를 검증한다.
 2. 실기기 검증(3절) 결과와 오너 결정 대기 항목(공개 이메일, 키스토어, Play Console 계정 유형/생성일, 과거 `versionCode` 업로드 여부, 최종 가격)을 확정해 signed AAB · 비공개 테스트 단계로 진행한다.

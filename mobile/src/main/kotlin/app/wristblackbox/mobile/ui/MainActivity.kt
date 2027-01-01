@@ -7,7 +7,11 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import android.media.MediaPlayer
 import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import androidx.core.app.ActivityCompat
 import android.widget.Toast
 import androidx.fragment.app.FragmentActivity
 import app.wristblackbox.mobile.security.AppLockManager
@@ -209,16 +213,96 @@ class MainActivity : FragmentActivity() {
                 val isPhoneActiveSession by PhoneRecordingService.isActiveSession.collectAsState()
                 val phoneRecState by PhoneRecordingService.recState.collectAsState()
                 val phoneStartReason by PhoneRecordingService.startReason.collectAsState()
+                var showMicSettingsDialog by remember { mutableStateOf(false) }
+                var notifWarningShown by remember { mutableStateOf(false) }
+                val phoneNotifLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    if (!granted && !notifWarningShown) {
+                        notifWarningShown = true
+                        Toast.makeText(
+                            this@MainActivity,
+                            "알림 권한이 꺼져 있어 상단바 녹음 표시·중지 버튼이 보이지 않을 수 있습니다.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+                fun requestNotificationPermissionIfNeeded() {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val hasNotif = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!hasNotif) {
+                            phoneNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                }
+                fun resolveManualPhoneStartReason(): PhoneStartReason = when {
+                    phoneRecState == PhoneRecState.BLOCKED_BG_MIC -> PhoneStartReason.BATTERY_HANDOFF
+                    primaryDevice == "DUAL" -> PhoneStartReason.DUAL_BACKUP
+                    else -> PhoneStartReason.MANUAL
+                }
+                fun startPhoneRecordingWithFeedback(reason: PhoneStartReason) {
+                    PhoneRecordingService.cancelHandoffFallbackNotification(this@MainActivity)
+                    PhoneRecordingService.start(this@MainActivity, reason)
+                    val isWatchDisconnected = snapshot == null || syncStatus.contains("워치 연결")
+                    if (reason == PhoneStartReason.DUAL_BACKUP && isWatchDisconnected) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "워치 미연결 상태라 폰 단독으로 녹음합니다.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    requestNotificationPermissionIfNeeded()
+                }
                 val phoneAudioLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     if (granted) {
-                        val reason = if (primaryDevice == "DUAL") PhoneStartReason.DUAL_BACKUP else PhoneStartReason.MANUAL
-                        PhoneRecordingService.start(this@MainActivity, reason)
+                        startPhoneRecordingWithFeedback(resolveManualPhoneStartReason())
                         Toast.makeText(this@MainActivity, "폰 녹음을 시작합니다.", Toast.LENGTH_SHORT).show()
                     } else {
-                        Toast.makeText(this@MainActivity, "폰 녹음을 사용하려면 마이크 권한이 필요합니다.", Toast.LENGTH_SHORT).show()
+                        val permanentlyDenied = !ActivityCompat.shouldShowRequestPermissionRationale(
+                            this@MainActivity,
+                            Manifest.permission.RECORD_AUDIO
+                        )
+                        if (permanentlyDenied) {
+                            showMicSettingsDialog = true
+                        } else {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "폰 녹음을 사용하려면 마이크 권한이 필요합니다.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
+                }
+                if (showMicSettingsDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showMicSettingsDialog = false },
+                        title = { Text("마이크 권한 필요") },
+                        text = { Text("마이크 권한이 차단되어 있습니다. 앱 설정에서 허용해 주세요.") },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showMicSettingsDialog = false
+                                    val settingsIntent = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", packageName, null)
+                                    )
+                                    runCatching { startActivity(settingsIntent) }
+                                }
+                            ) {
+                                Text("설정으로 이동")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showMicSettingsDialog = false }) {
+                                Text("취소")
+                            }
+                        }
+                    )
                 }
                 // Handle one-tap fallback notification launch (cold start & SINGLE_TOP onNewIntent)
                 val handoffNonce by pendingHandoffNonce
@@ -500,17 +584,8 @@ class MainActivity : FragmentActivity() {
                                                 Manifest.permission.RECORD_AUDIO
                                             ) == PackageManager.PERMISSION_GRANTED
                                             if (hasMic) {
-                                                val reason = if (phoneRecState == PhoneRecState.BLOCKED_BG_MIC) {
-                                                    PhoneStartReason.BATTERY_HANDOFF
-                                                } else if (primaryDevice == "DUAL") {
-                                                    PhoneStartReason.DUAL_BACKUP
-                                                } else {
-                                                    PhoneStartReason.MANUAL
-                                                }
-                                                PhoneRecordingService.cancelHandoffFallbackNotification(this@MainActivity)
-                                                PhoneRecordingService.start(this@MainActivity, reason)
+                                                startPhoneRecordingWithFeedback(resolveManualPhoneStartReason())
                                             } else {
-                                                Toast.makeText(this@MainActivity, "폰 단독/백업 녹음용 마이크 권한을 요청합니다.", Toast.LENGTH_SHORT).show()
                                                 phoneAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                             }
                                         }

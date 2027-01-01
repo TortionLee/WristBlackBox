@@ -13,9 +13,9 @@ android {
         applicationId = "app.wristblackbox"
         minSdk = 26
         targetSdk = 36
-        // Form-factor separated versionCode: Mobile band 1_000_000 + MMmmPP (1.8.2 -> 1010802)
-        versionCode = 1010802
-        versionName = "1.8.2"
+        // Form-factor separated versionCode: Mobile band 1_000_000 + MMmmPP (1.8.3 -> 1010803)
+        versionCode = 1010803
+        versionName = "1.8.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

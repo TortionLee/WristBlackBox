@@ -3,7 +3,17 @@
 모든 버전 이력은 실제 Git 커밋과 GitHub Actions `Android Cloud CI` 실행 결과를 기준으로 기록한다.  
 실기기 검증 여부는 별도 표기한다.
 
-## [v1.8.2] — 2026-12-31 *(상용화 인계 P0/P1 정합화 · CI #37 및 실기기 검증 대기)*
+## [v1.8.3] — 2027-01-02 *(모바일 마이크·알림 권한 UX 수정 · CI #38 및 실기기 검증 대기)*
+- **기준:** `d368a5ddc3ede37c4759ae6e8886b6aaa34a634b` (**CI #37 SUCCESS**, `5m 57s`, `debug-apks` `27.99 MB`, `core-test-and-lint-reports` `75.4 KB`).
+- **버전 범프 (`versionCode` 폼팩터 분리 유지):** `:mobile` **`1010803`** / `:wear` **`2010803`**, `versionName = "1.8.3"` (`:mobile` SDK 36, `:wear` SDK 35 유지).
+- **권한 UX 근본 수정 (`MainActivity.kt`):**
+  - `onTogglePhoneRecording` 선행 `"폰 단독/백업 녹음용 마이크 권한을 요청합니다."` 토스트 제거(팝업·거부 토스트 중복 방지).
+  - `phoneAudioLauncher` 거부 시 `!ActivityCompat.shouldShowRequestPermissionRationale(...)` 영구 거부 판정 → `"마이크 권한이 차단되어 있습니다. 앱 설정에서 허용해 주세요."` `AlertDialog` + **`설정으로 이동`(`ACTION_APPLICATION_DETAILS_SETTINGS`)** 버튼 제공.
+  - Android 13+(`TIRAMISU`) `POST_NOTIFICATIONS` 런타임 요청 런처 추가(거부되어도 녹음은 유지, 1회성 안내 토스트 표시).
+  - `DUAL_BACKUP` + 워치 미연결 상태에서 수동 `폰 녹음 시작` 시 `"워치 미연결 상태라 폰 단독으로 녹음합니다."` 안내 추가.
+- **검증 스크립트:** `scripts/verify_project_integrity.py`에 `v1.8.3` 버전·권한 UX 가드 추가.
+
+## [v1.8.2] — 2026-12-31 *(CI #37 SUCCESS · `d368a5d`)*
 - **기준:** `a5b0b0e5546499d35b0bd367bcd7779f6f9e1352` (**CI #36 SUCCESS** — unsigned R8만 실행, signed AAB는 SKIPPED, `lint.abortOnError=false`).
 - **Docs-first 정본 갱신:** `docs/MASTER_PLAN.md`, `docs/PROJECT_STATE.md`, `CHANGELOG.md`, `README.md`에 2026-12-31 인계 P0/P1 게이트 및 2027-01-16 테스트 종료 후보 반영.
 - **`versionCode` 폼팩터 분리:** 동일 `applicationId=app.wristblackbox` 유지, `:mobile` **`1010802`** / `:wear` **`2010802`** (`versionName = "1.8.2"` 동기화).
